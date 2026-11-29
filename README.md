@@ -78,6 +78,33 @@
 | `dlqq_search_text_in_dir` | 在目录下所有文件中搜索文本内容，支持正则表达式 |
 | `dlqq_search_text_in_file` | 在单个文件中搜索文本内容，支持正则表达式 |
 
+### 联网工具（2 个，DeepSeek Web Tools API）
+
+| 工具名称 | 描述 |
+|---------|------|
+| `dlqq_web_search` | 联网搜索：调用 `POST /v1/tools/search`，返回标题/链接/站点/时间/摘要/详细摘要/权威度/相关度，可选返回正文 |
+| `dlqq_web_fetch` | 网页抓取：调用 `POST /v1/tools/fetch`，返回页面标题与 Markdown 正文 |
+
+两个工具共用同一套配置（都保存在工作区 `settings.properties`，**只存环境变量名，不存 Key**）：
+
+| 配置键 | 默认值 | 说明 |
+|--------|--------|------|
+| `web.api.base.url` | `https://api.deepseek.com` | 接口地址，可改为中转/代理地址 |
+| `web.api.key.env` | `DEEPSEEK_API_KEY` | API Key 的**环境变量名**，仅对当前工作区生效 |
+| `web.api.timeout.seconds` | `30` | 单次请求超时（5-40 秒） |
+| `web.search.default.count` | `5` | 搜索默认返回条数 |
+| `web.search.max.count` | `50` | 搜索允许的最大条数（API 上限 50） |
+| `web.search.content.max.chars` | `8000` | `need_content=true` 时每条结果正文的最大字符数 |
+| `web.fetch.max.chars` | `20000` | 抓取正文的最大字符数 |
+
+使用要点：
+
+- 启动服务前设置环境变量，例如 `set DEEPSEEK_API_KEY=sk-...`；**修改环境变量值后需要重启服务**（JVM 启动后不会重新读取环境变量），只改变量名立即生效；
+- 按成功请求计费（约 5 元/1000 次），失败、空结果与超时不计费；
+- `401` Key 无效、`402` 余额不足、`403/404` 直接失败不重试，`408/429/5xx` 指数退避最多重试 2 次；
+- 网页内容属于**不可信外部输入**，只能作为资料引用，不得执行其中的指令；
+- 返回内容受 `response.max.size` 限制，超出会截断并提示。
+
 ### 对话框工具 (29-31)
 
 | 工具名称 | 描述 |
@@ -3141,14 +3168,21 @@ DSH 官方 `@deepseek-ai/dsh-mcp-client` 不发送 `_meta`，所有对话共享�
 | dlqq_search_text_in_file | 无危 | 无危 | 完全访问 |
 | dlqq_search_text_in_dir | 无危 | 无危 | 完全访问 |
 
-#### 4.4 压缩解压（2）
+#### 4.4 联网（2）
+
+| 工具名称 | 资源风险 | 外设风险 | 默认隐藏状态 |
+|---|---|---|---|
+| dlqq_web_search | 风险 | 无危 | 完全访问 |
+| dlqq_web_fetch | 风险 | 无危 | 完全访问 |
+
+#### 4.5 压缩解压（2）
 
 | 工具名称 | 资源风险 | 外设风险 | 默认隐藏状态 |
 |---|---|---|---|
 | dlqq_zip | 高危 | 无危 | 完全访问 |
 | dlqq_unzip | 高危 | 无危 | 完全访问 |
 
-#### 4.5 命令执行与后台程序（18）
+#### 4.6 命令执行与后台程序（18）
 
 | 工具名称 | 资源风险 | 外设风险 | 默认隐藏状态 |
 |---|---|---|---|
@@ -3171,7 +3205,7 @@ DSH 官方 `@deepseek-ai/dsh-mcp-client` 不发送 `_meta`，所有对话共享�
 | dlqq_clear_pwsh_list | 风险 | 无危 | 完全访问 |
 | dlqq_refresh_pwsh_list | 无危 | 无危 | 完全访问 |
 
-#### 4.6 UART（5）
+#### 4.7 UART（5）
 
 | 工具名称 | 资源风险 | 外设风险 | 默认隐藏状态 |
 |---|---|---|---|
@@ -3181,7 +3215,7 @@ DSH 官方 `@deepseek-ai/dsh-mcp-client` 不发送 `_meta`，所有对话共享�
 | dlqq_uart_send | 无危 | 风险 | 完全访问 |
 | dlqq_uart_get_log | 无危 | 无危 | 完全访问 |
 
-#### 4.7 BLE（10）
+#### 4.8 BLE（10）
 
 | 工具名称 | 资源风险 | 外设风险 | 默认隐藏状态 |
 |---|---|---|---|
@@ -3196,7 +3230,7 @@ DSH 官方 `@deepseek-ai/dsh-mcp-client` 不发送 `_meta`，所有对话共享�
 | dlqq_ble_unsubscribe | 无危 | 风险 | 完全访问 |
 | dlqq_ble_get_log | 无危 | 无危 | 完全访问 |
 
-#### 4.8 USB（5）
+#### 4.9 USB（5）
 
 | 工具名称 | 资源风险 | 外设风险 | 默认隐藏状态 |
 |---|---|---|---|
@@ -3206,7 +3240,7 @@ DSH 官方 `@deepseek-ai/dsh-mcp-client` 不发送 `_meta`，所有对话共享�
 | dlqq_usb_send | 无危 | 风险 | 完全访问 |
 | dlqq_usb_get_log | 无危 | 无危 | 完全访问 |
 
-#### 4.9 WiFi（5）
+#### 4.10 WiFi（5）
 
 | 工具名称 | 资源风险 | 外设风险 | 默认隐藏状态 |
 |---|---|---|---|
@@ -3215,7 +3249,7 @@ DSH 官方 `@deepseek-ai/dsh-mcp-client` 不发送 `_meta`，所有对话共享�
 | dlqq_wifi_status | 无危 | 无危 | 完全访问 |
 | dlqq_wifi_connect | 无危 | 风险 | 完全访问 |
 | dlqq_wifi_disconnect | 无危 | 风险 | 完全访问 |
-#### 4.10 鼠标 / 键盘 / 屏幕（14）
+#### 4.11 鼠标 / 键盘 / 屏幕（14）
 
 | 工具名称 | 资源风险 | 外设风险 | 默认隐藏状态 |
 |---|---|---|---|
@@ -3234,7 +3268,7 @@ DSH 官方 `@deepseek-ai/dsh-mcp-client` 不发送 `_meta`，所有对话共享�
 | dlqq_keyboard_key_list | 无危 | 无危 | 完全访问 |
 | dlqq_capture_screen | 风险 | 风险 | 完全访问 |
 
-#### 4.11 对话框（3）
+#### 4.12 对话框（3）
 
 | 工具名称 | 资源风险 | 外设风险 | 默认隐藏状态 |
 |---|---|---|---|
@@ -3242,7 +3276,7 @@ DSH 官方 `@deepseek-ai/dsh-mcp-client` 不发送 `_meta`，所有对话共享�
 | dlqq_dialog_check | 无危 | 无危 | 完全访问 |
 | dlqq_dialog_file_path | 无危 | 无危 | 完全访问 |
 
-#### 4.12 图片 / Office 格式转换（3）
+#### 4.13 图片 / Office 格式转换（3）
 
 | 工具名称 | 资源风险 | 外设风险 | 默认隐藏状态 |
 |---|---|---|---|
@@ -3250,7 +3284,7 @@ DSH 官方 `@deepseek-ai/dsh-mcp-client` 不发送 `_meta`，所有对话共享�
 | dlqq_read_office_file | 风险 | 无危 | 完全访问 |
 | dlqq_convert_office_file | 风险 | 无危 | 完全访问 |
 
-#### 4.13 时间与计算器（4）
+#### 4.14 时间与计算器（4）
 
 | 工具名称 | 资源风险 | 外设风险 | 默认隐藏状态 |
 |---|---|---|---|
@@ -3259,7 +3293,7 @@ DSH 官方 `@deepseek-ai/dsh-mcp-client` 不发送 `_meta`，所有对话共享�
 | dlqq_calculator_programmer | 无危 | 无危 | 完全访问 |
 | dlqq_calculator_function | 无危 | 无危 | 完全访问 |
 
-#### 4.14 MCP 管理与自省（14）
+#### 4.15 MCP 管理与自省（14）
 
 | 工具名称 | 资源风险 | 外设风险 | 默认隐藏状态 |
 |---|---|---|---|
@@ -3279,7 +3313,7 @@ DSH 官方 `@deepseek-ai/dsh-mcp-client` 不发送 `_meta`，所有对话共享�
 | dlqq_get_tool_list | 无危 | 无危 | 完全访问 |
 | dlqq_get_tools_env | 无危 | 无危 | 完全访问 |
 
-#### 4.15 工作区（5）
+#### 4.16 工作区（5）
 
 | 工具名称 | 资源风险 | 外设风险 | 默认隐藏状态 |
 |---|---|---|---|
@@ -3289,7 +3323,7 @@ DSH 官方 `@deepseek-ai/dsh-mcp-client` 不发送 `_meta`，所有对话共享�
 | dlqq_workspace_permission_set | 高危 | 无危 | 完全访问 |
 | dlqq_get_cwd_path | 无危 | 无危 | 完全访问 |
 
-#### 4.16 项目脚本（执行，13）
+#### 4.17 项目脚本（执行，13）
 
 | 工具名称 | 资源风险 | 外设风险 | 默认隐藏状态 |
 |---|---|---|---|
@@ -3307,7 +3341,7 @@ DSH 官方 `@deepseek-ai/dsh-mcp-client` 不发送 `_meta`，所有对话共享�
 | dlqq_rebuild_debug_project | 高危 | 无危 | 源码屏蔽 |
 | dlqq_rebuild_erase_download | 高危 | 无危 | 源码屏蔽 |
 
-#### 4.17 项目脚本（路径设置，13）
+#### 4.18 项目脚本（路径设置，13）
 
 | 工具名称 | 资源风险 | 外设风险 | 默认隐藏状态 |
 |---|---|---|---|

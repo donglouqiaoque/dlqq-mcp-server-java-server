@@ -1783,6 +1783,16 @@ public class McpTools {
         put("script.build.debug", "");
         put("script.rebuild.run", "");
         put("script.rebuild.debug", "");
+
+        // 联网工具（DeepSeek Web Tools API）
+        // 只保存 API Key 的“环境变量名”，不保存 Key 本身；按工作区生效
+        put("web.api.base.url", "https://api.deepseek.com");
+        put("web.api.key.env", "DEEPSEEK_API_KEY");
+        put("web.api.timeout.seconds", "30");
+        put("web.search.default.count", "5");
+        put("web.search.max.count", "50");
+        put("web.search.content.max.chars", "8000");
+        put("web.fetch.max.chars", "20000");
     }};
 
     /**

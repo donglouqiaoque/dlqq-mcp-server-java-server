@@ -125,6 +125,10 @@ dlqq_workspace_reset|H|S|0
 dlqq_workspace_permission_set|H|S|0
 dlqq_get_cwd_path|S|S|0
 
+# Web tools (DeepSeek Web Tools API)
+dlqq_web_search|R|S|0
+dlqq_web_fetch|R|S|0
+
 # Source-masked project build/chip/run/debug tools (kept in the policy catalog for tool management)
 dlqq_rebuild_project|R|S|3
 dlqq_chip_erase|H|S|3

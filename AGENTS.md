@@ -266,7 +266,8 @@ https://www.donglouqiaoque.com」并可点击打开默认浏览器**，右侧为
 
 ## 六、工具速查
 
-共 **118** 个工具，实现见 `mcp/tools/`，逐个参数说明见 [README.md](README.md)。
+共 **120** 个工具，实现见 `mcp/tools/`，逐个参数说明见 [README.md](README.md)。
+联网工具 2 个：`dlqq_web_search` / `dlqq_web_fetch`，走 DeepSeek Web Tools API（`web.*` 配置按工作区保存，只存 Key 的环境变量名）。
 项目构建/芯片/运行/调试类 13 个工具中已恢复 `dlqq_build_project`（资源风险，无需每次审批），其余 12 个仍源码屏蔽；
 脚本路径设置 13 个工具中已恢复 `dlqq_set_build_script`（资源高危，需要审批），其余 12 个仍源码屏蔽；
 工具管理 5 个工具中仅保留 `dlqq_mcp_refresh_tools`，`hide/show/reset/run` 暂时源码屏蔽；
@@ -277,6 +278,7 @@ https://www.donglouqiaoque.com」并可点击打开默认浏览器**，右侧为
 | 文件操作 | 21 | 读写/创建/覆盖/追加/行级编辑/文本替换/复制移动重命名/BOM/二进制/zip |
 | 目录操作 | 8 | mdir、mdirs、树形列出、递归复制等 |
 | 搜索 | 4 | 文件/目录/目录内文本/单文件文本 |
+| 联网 | 2 | `dlqq_web_search`、`dlqq_web_fetch`（DeepSeek Web Tools API；`web.*` 配置按工作区保存，只存 Key 的环境变量名） |
 | 对话框 | 3 | 文本输入、确认、文件选择（Swing） |
 | UART | 5 | 控制台选项卡；按 COM 名寻址，多串口并发、收发/日志 |
 | BLE | 11 | 控制台选项卡（Java Swing）；含 `dlqq_check_bluetooth_open`；Python 无界面 bleak 后端，按 MAC 寻址 |

@@ -290,7 +290,9 @@ only "Exit server" terminates the MCP server process.
 
 ## 6. Tool overview
 
-**118** tools in total. Implementations live in `mcp/tools/`; parameters are documented in [README.en.md](README.en.md).
+**120** tools in total. Implementations live in `mcp/tools/`; parameters are documented in [README.en.md](README.en.md).
+Two web tools exist: `dlqq_web_search` / `dlqq_web_fetch`, both backed by the DeepSeek Web Tools API (`web.*` settings
+are per workspace and store only the *name* of the environment variable holding the API Key).
 Of the 13 project build/chip/run/debug tools, `dlqq_build_project` is restored (resource RISK, no per-call approval); the
 other 12 stay commented out. Of the 13 script-path setters, `dlqq_set_build_script` is restored (resource HIGH, needs
 approval); the other 12 stay commented out. Of the 5 tool-management tools only `dlqq_mcp_refresh_tools` remains;
@@ -302,6 +304,7 @@ use the new names (`dlqq_kill_command`, ...).
 | File operations | 21 | read/write/create/overwrite/append, line edits, text replace, copy/move/rename, BOM, binary, zip |
 | Directory operations | 8 | mdir, mdirs, tree listing, recursive copy, ... |
 | Search | 4 | files, directories, text in a directory, text in one file |
+| Web | 2 | `dlqq_web_search`, `dlqq_web_fetch` (DeepSeek Web Tools API; `web.*` settings are per workspace and store only the Key's env-var name) |
 | Dialogs | 3 | text input, confirmation, file picker (Swing) |
 | UART | 5 | console tab; addressed by COM name, multiple ports at once, send/receive/log |
 | BLE | 11 | console tab (Java Swing); includes `dlqq_check_bluetooth_open`; headless Python bleak backend, addressed by MAC |

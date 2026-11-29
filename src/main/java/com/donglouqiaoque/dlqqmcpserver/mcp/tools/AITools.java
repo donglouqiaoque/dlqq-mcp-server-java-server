@@ -71,6 +71,9 @@ public class AITools {
         registerSearchTextInDirTool(server);      // dlqq_search_text_in_dir
         registerSearchTextInFileTool(server);     // dlqq_search_text_in_file
 
+        // ========== 联网工具（DeepSeek Web Tools API） ==========
+        WebTools.registerTools(server);            // dlqq_web_search / dlqq_web_fetch
+
         // ========== 对话框工具 (22-24) ==========
         registerDialogTextTool(server);           // dlqq_dialog_text
         registerDialogCheckTool(server);          // dlqq_dialog_check
