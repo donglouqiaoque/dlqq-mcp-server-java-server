@@ -88,10 +88,6 @@ public final class AboutTabPanel extends JPanel implements RefreshableTab {
         openNoticesButton.addActionListener(e -> openNoticesFile());
         buttons.add(openNoticesButton);
         buttons.add(Box.createHorizontalStrut(8));
-        JButton openDeployButton = new JButton("打开部署目录");
-        openDeployButton.addActionListener(e -> openDirectory(RuntimeDirs.getAppDir().toFile()));
-        buttons.add(openDeployButton);
-        buttons.add(Box.createHorizontalStrut(8));
         JButton websiteButton = new JButton("访问作者网站");
         websiteButton.addActionListener(e -> openUri(WEBSITE));
         buttons.add(websiteButton);
@@ -187,23 +183,6 @@ public final class AboutTabPanel extends JPanel implements RefreshableTab {
             }
         }
         return openWithDesktop(file);
-    }
-
-    private void openDirectory(File dir) {
-        actionStatus.setText("正在打开目录: " + dir.getAbsolutePath());
-        if (openWithDesktop(dir)) {
-            return;
-        }
-        if (isWindows()) {
-            try {
-                new ProcessBuilder("explorer.exe", dir.getAbsolutePath()).start();
-                actionStatus.setText("已打开目录: " + dir.getAbsolutePath());
-                return;
-            } catch (Exception ignored) {
-                // fall through
-            }
-        }
-        showPath(dir);
     }
 
     private boolean openWithDesktop(File file) {

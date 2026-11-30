@@ -48,10 +48,16 @@ public final class UartTabPanel extends JPanel implements RefreshableTab {
 
         JPanel line1 = new JPanel();
         line1.setLayout(new BoxLayout(line1, BoxLayout.X_AXIS));
-        line1.add(new JLabel("波特率:"));
+        JLabel baudLabel = new JLabel("波特率:");
+        baudLabel.setBorder(BorderFactory.createEmptyBorder(0, 0, 0, 4));
+        line1.add(baudLabel);
         baudCombo.setEditable(true);
         baudCombo.setSelectedItem(1000000);
-        baudCombo.setMaximumSize(new Dimension(120, 25));
+        baudCombo.setPrototypeDisplayValue(2000000);
+        baudCombo.setToolTipText("可选择常用波特率，也可直接输入自定义值");
+        baudCombo.setPreferredSize(new Dimension(150, 28));
+        baudCombo.setMinimumSize(new Dimension(150, 28));
+        baudCombo.setMaximumSize(new Dimension(170, 28));
         line1.add(baudCombo);
         line1.add(Box.createHorizontalStrut(10));
         JButton openButton = new JButton("打开选中串口");
@@ -63,7 +69,9 @@ public final class UartTabPanel extends JPanel implements RefreshableTab {
         line1.add(closeButton);
         line1.add(Box.createHorizontalGlue());
         line1.add(statusLabel);
-        JPanel toolbar = new JPanel(new GridLayout(0, 1, 0, 4));
+        JPanel toolbar = new JPanel(new GridLayout(0, 1, 0, 6));
+        toolbar.setBorder(BorderFactory.createEmptyBorder(2, 2, 8, 2));
+        line1.setBorder(BorderFactory.createEmptyBorder(2, 2, 2, 2));
         toolbar.add(line1);
         add(toolbar, BorderLayout.NORTH);
 

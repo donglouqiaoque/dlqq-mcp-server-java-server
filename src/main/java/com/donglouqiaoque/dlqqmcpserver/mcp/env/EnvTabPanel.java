@@ -8,7 +8,6 @@ import javax.swing.Box;
 import javax.swing.BoxLayout;
 import javax.swing.JButton;
 import javax.swing.JLabel;
-import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JSplitPane;
@@ -33,8 +32,9 @@ import java.util.concurrent.TimeUnit;
 /**
  * 控制台「环境」选项卡：管理 Java 与 Python 运行环境。
  *
- * <p>参考 dlqq-llm 的环境页：展示解释器/版本/依赖版本，提供检测、安装依赖、重建环境入口。
- * 所有外部命令都在后台线程执行，输出实时追加到日志区。</p>
+ * <p>只读展示 Java/Python 解释器、版本与依赖信息；bleak 采用 MIT 协议随包分发，
+ * 不再提供安装依赖、重建 Python 环境入口。打开部署目录按钮位于底部“输出日志”工具栏。</p>
+ * 所有检测命令都在后台线程执行，输出实时追加到日志区。
  */
 public final class EnvTabPanel extends JPanel implements RefreshableTab {
 
@@ -51,8 +51,6 @@ public final class EnvTabPanel extends JPanel implements RefreshableTab {
 
     private final JTextArea logArea = new JTextArea();
     private final JLabel statusLabel = new JLabel(" ");
-
-    private volatile boolean busy;
 
     public EnvTabPanel() {
         super(new BorderLayout(6, 6));
@@ -74,6 +72,10 @@ public final class EnvTabPanel extends JPanel implements RefreshableTab {
         JButton clearLogButton = new JButton("清空日志");
         clearLogButton.addActionListener(e -> logArea.setText(""));
         logToolbar.add(clearLogButton);
+        logToolbar.add(Box.createHorizontalStrut(8));
+        JButton openAppButton = new JButton("打开部署目录");
+        openAppButton.addActionListener(e -> openPath(RuntimeDirs.getAppDir().toString()));
+        logToolbar.add(openAppButton);
         logToolbar.add(Box.createHorizontalGlue());
         logToolbar.add(statusLabel);
         logPanel.add(logToolbar, BorderLayout.SOUTH);
@@ -106,10 +108,6 @@ public final class EnvTabPanel extends JPanel implements RefreshableTab {
         JButton openJavaButton = new JButton("打开 Java 目录");
         openJavaButton.addActionListener(e -> openPath(System.getProperty("java.home")));
         buttons.add(openJavaButton);
-        buttons.add(Box.createHorizontalStrut(8));
-        JButton openAppButton = new JButton("打开部署目录");
-        openAppButton.addActionListener(e -> openPath(RuntimeDirs.getAppDir().toString()));
-        buttons.add(openAppButton);
         buttons.add(Box.createHorizontalGlue());
 
         panel.add(grid, BorderLayout.CENTER);
@@ -136,14 +134,6 @@ public final class EnvTabPanel extends JPanel implements RefreshableTab {
         JButton openPythonButton = new JButton("打开 Python 目录");
         openPythonButton.addActionListener(e -> openPath(new File(runtimeDir(), "python").getAbsolutePath()));
         buttons.add(openPythonButton);
-        buttons.add(Box.createHorizontalStrut(8));
-        JButton installBleDepsButton = new JButton("安装/更新 BLE 依赖");
-        installBleDepsButton.addActionListener(e -> installBleDependenciesAsync());
-        buttons.add(installBleDepsButton);
-        buttons.add(Box.createHorizontalStrut(8));
-        JButton rebuildButton = new JButton("重建 Python 环境");
-        rebuildButton.addActionListener(e -> rebuildPythonEnvAsync());
-        buttons.add(rebuildButton);
         buttons.add(Box.createHorizontalGlue());
 
         panel.add(grid, BorderLayout.CENTER);
@@ -180,7 +170,7 @@ public final class EnvTabPanel extends JPanel implements RefreshableTab {
                         pythonVersionValue.setText("不可用");
                         pipVersionValue.setText("不可用");
                         bleakVersionValue.setText("不可用");
-                        statusLabel.setText("未找到内置 Python，可点“重建 Python 环境”");
+                        statusLabel.setText("未找到内置 Python，请检查部署目录中的 python 目录");
                     });
                     return;
                 }
@@ -211,105 +201,6 @@ public final class EnvTabPanel extends JPanel implements RefreshableTab {
         }, "env-python-detect").start();
     }
 
-    private void installBleDependenciesAsync() {
-        int choice = JOptionPane.showConfirmDialog(this,
-                "将使用项目内置 Python 执行:\n"
-                        + "python -m pip install --upgrade bleak ttkbootstrap pillow\n\n"
-                        + "需要联网，是否继续？",
-                "安装/更新 BLE 依赖", JOptionPane.YES_NO_OPTION, JOptionPane.QUESTION_MESSAGE);
-        if (choice != JOptionPane.YES_OPTION) {
-            return;
-        }
-        runPythonCommandAsync("安装 BLE 依赖",
-                new String[]{"-m", "pip", "install", "--upgrade", "bleak", "ttkbootstrap", "pillow"});
-    }
-
-    private void rebuildPythonEnvAsync() {
-        String baseDir = JOptionPane.showInputDialog(this,
-                "输入用于复制标准库的完整 CPython 安装目录（包含 python.exe），例如 C:\\Python314:\n"
-                        + "将重建 " + runtimeDir() + "\\python",
-                "重建 Python 环境", JOptionPane.QUESTION_MESSAGE);
-        if (baseDir == null || baseDir.isBlank()) {
-            return;
-        }
-        File pythonExe = new File(baseDir.trim(), "python.exe");
-        if (!pythonExe.isFile()) {
-            JOptionPane.showMessageDialog(this, "目录下没有 python.exe:\n" + pythonExe.getAbsolutePath(),
-                    "重建 Python 环境", JOptionPane.WARNING_MESSAGE);
-            return;
-        }
-        int choice = JOptionPane.showConfirmDialog(this,
-                "将执行:\n.runtime\\make_python_env.bat \"" + pythonExe.getParentFile() + "\" /force nopause\n\n"
-                        + "这会重新复制 Python 标准库并安装依赖，是否继续？",
-                "重建 Python 环境", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
-        if (choice != JOptionPane.YES_OPTION) {
-            return;
-        }
-        File script = new File(runtimeDir(), "make_python_env.bat");
-        if (!script.isFile()) {
-            JOptionPane.showMessageDialog(this, "找不到脚本: " + script.getAbsolutePath(),
-                    "重建 Python 环境", JOptionPane.WARNING_MESSAGE);
-            return;
-        }
-        runScriptAsync("重建 Python 环境",
-                new String[]{"cmd.exe", "/c", script.getAbsolutePath(),
-                        pythonExe.getParentFile().getAbsolutePath(), "/force", "nopause"});
-    }
-
-    private void runPythonCommandAsync(String title, String[] pythonArgs) {
-        File pythonExe = new File(runtimeDir(), "python" + File.separator + "python.exe");
-        if (!pythonExe.isFile()) {
-            appendLog("[环境] 未找到内置 Python: " + pythonExe.getAbsolutePath());
-            return;
-        }
-        List<String> command = new ArrayList<>();
-        command.add(pythonExe.getAbsolutePath());
-        command.add("-s");
-        command.add("-P");
-        for (String arg : pythonArgs) {
-            command.add(arg);
-        }
-        runScriptAsync(title, command.toArray(new String[0]));
-    }
-
-    private void runScriptAsync(String title, String[] command) {
-        if (busy) {
-            statusLabel.setText("已有环境任务在执行，请稍候…");
-            return;
-        }
-        busy = true;
-        statusLabel.setText(title + "：执行中…");
-        appendLog("[环境] === " + title + " ===");
-        appendLog("[环境] " + String.join(" ", command));
-        new Thread(() -> {
-            int exitCode = -1;
-            try {
-                ProcessBuilder builder = new ProcessBuilder(command);
-                builder.directory(runtimeDir());
-                builder.redirectErrorStream(true);
-                Process process = builder.start();
-                String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-                for (String line : output.split("\\R")) {
-                    appendLog(line);
-                }
-                if (!process.waitFor(5, TimeUnit.MINUTES)) {
-                    process.destroyForcibly();
-                    appendLog("[环境] 命令超时，已强制结束");
-                }
-                exitCode = process.exitValue();
-                appendLog("[环境] " + title + " 结束，退出码: " + exitCode);
-            } catch (Exception e) {
-                appendLog("[环境] " + title + " 失败: " + e.getMessage());
-            } finally {
-                int code = exitCode;
-                busy = false;
-                SwingUtilities.invokeLater(() -> {
-                    statusLabel.setText(title + (code == 0 ? "：完成" : "：失败 (退出码 " + code + ")"));
-                    refreshAsync();
-                });
-            }
-        }, "env-task").start();
-    }
 
     private String runAndCapture(String name, File executable, String... args) {
         List<String> command = new ArrayList<>();

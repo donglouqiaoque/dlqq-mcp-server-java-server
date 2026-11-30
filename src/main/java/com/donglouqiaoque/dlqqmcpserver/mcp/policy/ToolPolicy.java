@@ -1,5 +1,7 @@
 package com.donglouqiaoque.dlqqmcpserver.mcp.policy;
 
+import com.donglouqiaoque.dlqqmcpserver.mcp.protocol.ToolResultException;
+import com.donglouqiaoque.dlqqmcpserver.mcp.tools.FileTools;
 import com.donglouqiaoque.dlqqmcpserver.utils.SessionScope;
 import com.donglouqiaoque.dlqqmcpserver.utils.Workspace;
 
@@ -164,6 +166,17 @@ public final class ToolPolicy {
             }
             if (assessment.decision() == OverwriteRiskAssessor.Decision.DOWNGRADE) {
                 risk[0] = Risk.RISK;
+            }
+        }
+
+        // dlqq_replace_text_in_dir：审批前做只读预检——
+        // 「是否先搜索过」「扩展名是否超范围」都是纯内存判断，
+        // 提前失败可避免用户批准一个注定失败的写操作。
+        if ("dlqq_replace_text_in_dir".equals(toolName)) {
+            try {
+                FileTools.precheckReplaceTextInDir(arguments);
+            } catch (ToolResultException e) {
+                return Result.error(e.getMessage());
             }
         }
 

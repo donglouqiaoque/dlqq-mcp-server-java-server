@@ -506,16 +506,33 @@ public class McpSchema {
         }
     }
 
+    /** 工具执行结果码（内部判断成败，不序列化到 MCP 响应）。 */
+    public enum ResultCode {
+        SUCCESS, FAILURE, DENIED, CANCELLED, TIMEOUT, INVALID_ARGUMENT, NOT_FOUND;
+
+        public boolean isSuccess() {
+            return this == SUCCESS;
+        }
+    }
+
     // 调用工具结果
     public static class CallToolResult {
         private List<ToolContent> content;
         private boolean isError;
+        /** 内部结果码；transient 不参与 JSON 序列化。 */
+        private transient ResultCode resultCode = ResultCode.FAILURE;
 
         public CallToolResult() {}
 
         public CallToolResult(List<ToolContent> content, boolean isError) {
             this.content = content;
             this.isError = isError;
+            this.resultCode = isError ? ResultCode.FAILURE : ResultCode.SUCCESS;
+        }
+
+        public CallToolResult(List<ToolContent> content, ResultCode resultCode) {
+            this.content = content;
+            setResultCode(resultCode);
         }
 
         public List<ToolContent> getContent() {
@@ -532,6 +549,21 @@ public class McpSchema {
 
         public void setError(boolean isError) {
             this.isError = isError;
+            this.resultCode = isError ? ResultCode.FAILURE : ResultCode.SUCCESS;
+        }
+
+        public ResultCode getResultCode() {
+            return resultCode;
+        }
+
+        public void setResultCode(ResultCode resultCode) {
+            this.resultCode = resultCode == null ? ResultCode.FAILURE : resultCode;
+            this.isError = !this.resultCode.isSuccess();
+        }
+
+        /** 内部成功判断：只看 ResultCode，不判断文本内容。 */
+        public boolean isSuccess() {
+            return resultCode != null && resultCode.isSuccess();
         }
     }
 

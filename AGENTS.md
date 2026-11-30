@@ -198,7 +198,7 @@ src/main/java/com/donglouqiaoque/dlqqmcpserver/
 │   ├── transport/                  # McpTransport 接口、StdioTransport（stdio）、HttpTransport（Streamable HTTP）
 │   └── tools/                      # AITools（注册中心）、DeviceTools（外设注册）与各工具实现
 ├── device/                        # UartDevices/UsbDevices/WifiDevices/BleDevices + 控制台各 Tab 面板
-├── env/                           # EnvTabPanel（环境选项卡：Java/Python 检测、依赖安装、重建）
+├── env/                           # EnvTabPanel（环境选项卡：Java/Python 只读检测与打开目录）
 └── utils/                          # FileUtils、AIRulesUtils、CalculatorUtils
 src/main/resources/
 ├── py/ble_service.py               # BLE 无界面后端（bleak + stdin/stdout JSON，Java 子进程）
@@ -225,6 +225,12 @@ src/main/resources/
 `dlqq_overwrite_file` 例外：文件不存在时审批前直接报错（提示改用 `dlqq_create_file`）；目标不超过
 1 MiB / 20000 行且新旧内容行级相似度 ≥ 90%（改动行数 ≤ `max(3, 旧行数×10%)`）时降级为风险工具，
 否则保持高危；文件过大、无法读取/解码或 diff 失败时一律保持高危。
+`dlqq_replace_text_in_dir` 同样在审批前预检：它沿用最近一次相同目录/搜索文本的 `dlqq_search_text_in_dir`
+搜索记录来确定可替换的文件类型；没有搜索记录或文件类型超出范围时直接返回错误结果，
+**不弹审批窗**。因此调用前必须先执行一次相同参数的 `dlqq_search_text_in_dir`。
+工具执行结果由 `CallToolResult.resultCode` 判断，成功为 `SUCCESS`；失败/拒绝/取消/超时/参数错误/未找到
+分别使用 `FAILURE` / `DENIED` / `CANCELLED` / `TIMEOUT` / `INVALID_ARGUMENT` / `NOT_FOUND`，
+`isSuccess()` 只检查结果码，不再解析返回文本，也不使用文本前缀判断成败。
 运行期目录（全局唯一，首次启动自动创建）：`<jar 同级>/.dlqq/` 下的 `workspace_config.json`（路径→hash）、
 `cache/<工作区hash>`（缓存，仅按工作区隔离、不区分会话）、`data/`（BLE 脚本/图标等共享数据）、`log/{stdio,http}/<启动时间>.log`
 （每次启动一个文件，文件名时间精确到毫秒）、`settings/<工作区hash>/settings.properties`；另有兜底工作区 `<jar 同级>/default_workspace/`。
@@ -251,10 +257,11 @@ https://www.donglouqiaoque.com」并可点击打开默认浏览器**，右侧为
 「恢复默认」右侧的「恢复全部」始终可用，可清除当前工作区全部工具策略覆盖、恢复内置默认值（执行前会确认）；
 隐藏/恢复工具后推送 `notifications/tools/list_changed`。
 `环境` 选项卡展示 Java（版本/供应商/安装目录/JAR/堆内存）与 Python（解释器/版本/pip/bleak）信息，
-并提供打开目录、安装/更新 BLE 依赖、重建 Python 环境（调用 `.runtime\make_python_env.bat`）的入口。
+并提供打开 Java/Python 目录的入口；「打开部署目录」按钮位于底部「输出日志」工具栏；
+bleak 为 MIT 协议随包分发，不再提供安装/更新 BLE 依赖或重建 Python 环境按钮。
 `版权鸣谢` 选项卡展示作者/联系作者、版本与**按系统时区显示**的构建时间；许可正文**动态读取**
 `THIRD-PARTY-NOTICES.txt`（**jar 同级目录，即 `.runtime`**；界面显示实际读取路径）；文件不存在时文本框显示
-"未找到"及期望路径，「打开第三方许可文件」会弹出错误；另提供打开部署目录/作者网站按钮。
+"未找到"及期望路径，「打开第三方许可文件」会弹出错误；另提供「访问作者网站」按钮。
 菜单栏右侧的**刷新按钮刷新"当前选中选项卡"的内容**：会话管理刷新表格；配置重新读取属性列表；工具管理重新读取工具策略；BLE 刷新后端状态/设备列表；UART、USB 重新枚举
 设备；WiFi 刷新网卡与连接状态；环境重新检测 Java/Python 信息；版权鸣谢重新读取许可文件。各选项卡内部不再单独提供"刷新"按钮。
 系统标题栏标题文字置空；表格按最后活跃时间倒序展示"活跃会话 + workspace_config.json 中出现过的工作区"两类行
@@ -267,7 +274,7 @@ https://www.donglouqiaoque.com」并可点击打开默认浏览器**，右侧为
 ## 六、工具速查
 
 共 **120** 个工具，实现见 `mcp/tools/`，逐个参数说明见 [README.md](README.md)。
-联网工具 2 个：`dlqq_web_search` / `dlqq_web_fetch`，走 DeepSeek Web Tools API（`web.*` 配置按工作区保存，只存 Key 的环境变量名）。
+联网工具 2 个：`dlqq_deepseek_web_search` / `dlqq_deepseek_web_fetch`，走 DeepSeek Web Tools API（`web.*` 配置按工作区保存，只存 Key 的环境变量名）。
 项目构建/芯片/运行/调试类 13 个工具中已恢复 `dlqq_build_project`（资源风险，无需每次审批），其余 12 个仍源码屏蔽；
 脚本路径设置 13 个工具中已恢复 `dlqq_set_build_script`（资源高危，需要审批），其余 12 个仍源码屏蔽；
 工具管理 5 个工具中仅保留 `dlqq_mcp_refresh_tools`，`hide/show/reset/run` 暂时源码屏蔽；
@@ -278,7 +285,7 @@ https://www.donglouqiaoque.com」并可点击打开默认浏览器**，右侧为
 | 文件操作 | 21 | 读写/创建/覆盖/追加/行级编辑/文本替换/复制移动重命名/BOM/二进制/zip |
 | 目录操作 | 8 | mdir、mdirs、树形列出、递归复制等 |
 | 搜索 | 4 | 文件/目录/目录内文本/单文件文本 |
-| 联网 | 2 | `dlqq_web_search`、`dlqq_web_fetch`（DeepSeek Web Tools API；`web.*` 配置按工作区保存，只存 Key 的环境变量名） |
+| 联网 | 2 | `dlqq_deepseek_web_search`、`dlqq_deepseek_web_fetch`（DeepSeek Web Tools API；`web.*` 配置按工作区保存，只存 Key 的环境变量名） |
 | 对话框 | 3 | 文本输入、确认、文件选择（Swing） |
 | UART | 5 | 控制台选项卡；按 COM 名寻址，多串口并发、收发/日志 |
 | BLE | 11 | 控制台选项卡（Java Swing）；含 `dlqq_check_bluetooth_open`；Python 无界面 bleak 后端，按 MAC 寻址 |

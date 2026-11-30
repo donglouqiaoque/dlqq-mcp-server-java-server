@@ -6,6 +6,7 @@ import com.donglouqiaoque.dlqqmcpserver.mcp.policy.ToolPolicy;
 import com.donglouqiaoque.dlqqmcpserver.mcp.policy.ToolTimeoutContext;
 import com.donglouqiaoque.dlqqmcpserver.mcp.protocol.JsonRpcMessage;
 import com.donglouqiaoque.dlqqmcpserver.mcp.protocol.McpSchema.*;
+import com.donglouqiaoque.dlqqmcpserver.mcp.protocol.ToolResultException;
 import com.donglouqiaoque.dlqqmcpserver.mcp.tools.DialogTools;
 import com.donglouqiaoque.dlqqmcpserver.mcp.transport.McpTransport;
 import com.donglouqiaoque.dlqqmcpserver.utils.SessionScope;
@@ -618,32 +619,17 @@ public class McpServer {
         // 权限策略校验：按风险等级与 AI 权限等级决定 允许 / 需要批准 / 拒绝
         ToolPolicy.Result policyResult = ToolPolicy.decide(toolName, arguments);
         if (policyResult.decision() == ToolPolicy.Decision.ERROR) {
-            CallToolResult preflight = new CallToolResult();
-            preflight.setError(true);
-            List<ToolContent> content = new ArrayList<>();
-            content.add(ToolContent.error("✗ " + policyResult.message()));
-            preflight.setContent(content);
-            sendResponse(request.getId(), preflight);
+            sendResponse(request.getId(), toolError(ResultCode.INVALID_ARGUMENT, policyResult.message()));
             return;
         }
         if (policyResult.decision() == ToolPolicy.Decision.DENY) {
-            CallToolResult denied = new CallToolResult();
-            denied.setError(true);
-            List<ToolContent> content = new ArrayList<>();
-            content.add(ToolContent.error("✗ 权限拒绝：" + policyResult.message()));
-            denied.setContent(content);
-            sendResponse(request.getId(), denied);
+            sendResponse(request.getId(), toolError(ResultCode.DENIED, "权限拒绝：" + policyResult.message()));
             return;
         }
         // 参数先校验：未知参数直接报错，不进入审批（避免“批准后才发现参数错误”）
         String argumentError = validateUnknownArguments(handler, arguments);
         if (argumentError != null) {
-            CallToolResult invalid = new CallToolResult();
-            invalid.setError(true);
-            List<ToolContent> content = new ArrayList<>();
-            content.add(ToolContent.error(argumentError));
-            invalid.setContent(content);
-            sendResponse(request.getId(), invalid);
+            sendResponse(request.getId(), toolError(ResultCode.INVALID_ARGUMENT, argumentError));
             return;
         }
 
@@ -655,24 +641,16 @@ public class McpServer {
             // 需要用户批准：弹出该工具专属审批窗口（内置窗口工具跳过，避免重复批准）
             if (policyResult.decision() == ToolPolicy.Decision.APPROVE
                     && !ToolApprovals.confirm(toolName, arguments)) {
-                CallToolResult cancelled = new CallToolResult();
-                cancelled.setError(true);
-                List<ToolContent> content = new ArrayList<>();
-                content.add(ToolContent.error(ToolApprovals.cancelledMessage(toolName)));
-                cancelled.setContent(content);
-                sendResponse(request.getId(), cancelled);
+                sendResponse(request.getId(), toolError(ResultCode.CANCELLED,
+                        ToolApprovals.cancelledMessage(toolName)));
                 return;
             }
             int remainingSeconds = background ? timeoutSeconds : ToolTimeoutContext.remainingSeconds();
             if (!background && remainingSeconds <= 0) {
                 DialogTools.closeApprovalWindow();
-                CallToolResult timeoutResult = new CallToolResult();
-                timeoutResult.setError(true);
-                List<ToolContent> content = new ArrayList<>();
-                content.add(ToolContent.error("✗ 工具执行超时（总时限 " + timeoutSeconds
-                        + " 秒，含审批与运行时间），审批窗口已关闭，操作未执行"));
-                timeoutResult.setContent(content);
-                sendResponse(request.getId(), timeoutResult);
+                sendResponse(request.getId(), toolError(ResultCode.TIMEOUT,
+                        "工具执行超时（总时限 " + timeoutSeconds
+                                + " 秒，含审批与运行时间），审批窗口已关闭，操作未执行"));
                 return;
             }
             CallToolResult result;
@@ -699,24 +677,15 @@ public class McpServer {
                 } catch (TimeoutException te) {
                     future.cancel(true);
                     DialogTools.closeApprovalWindow();
-                    CallToolResult timeoutResult = new CallToolResult();
-                    timeoutResult.setError(true);
-                    List<ToolContent> content = new ArrayList<>();
-                    content.add(ToolContent.error("✗ 工具执行超时（总时限 " + timeoutSeconds
-                            + " 秒，含审批与运行时间），已立即终止；审批窗口已关闭"));
-                    timeoutResult.setContent(content);
-                    sendResponse(request.getId(), timeoutResult);
+                    sendResponse(request.getId(), toolError(ResultCode.TIMEOUT,
+                            "工具执行超时（总时限 " + timeoutSeconds
+                                    + " 秒，含审批与运行时间），已立即终止；审批窗口已关闭"));
                     return;
                 }
             }
             sendResponse(request.getId(), result);
         } catch (Exception e) {
-            CallToolResult errorResult = new CallToolResult();
-            errorResult.setError(true);
-            List<ToolContent> content = new ArrayList<>();
-            content.add(ToolContent.error("Error: " + e.getMessage()));
-            errorResult.setContent(content);
-            sendResponse(request.getId(), errorResult);
+            sendResponse(request.getId(), toolError(ResultCode.FAILURE, "Error: " + e.getMessage()));
         } finally {
             ToolTimeoutContext.clear();
         }
@@ -778,7 +747,7 @@ public class McpServer {
         Set<String> validParams = inputSchema.getProperties().keySet();
         for (String key : arguments.keySet()) {
             if (!validParams.contains(key) && !"tool_timeout_seconds".equals(key)) {
-                return "✗ 参数错误：未知参数 \"" + key + "\"（该工具支持的参数: "
+                return "未知参数 \"" + key + "\"（该工具支持的参数: "
                         + String.join(", ", validParams) + "）";
             }
         }
@@ -1009,17 +978,27 @@ public class McpServer {
                 Set<String> validParams = inputSchema.getProperties().keySet();
                 for (String key : arguments.keySet()) {
                     if (!validParams.contains(key)) {
-                        CallToolResult result = new CallToolResult();
-                        result.setError(true);
-                        List<ToolContent> content = new ArrayList<>();
-                        content.add(ToolContent.error("未知参数: " + key + "，有效参数为: " + String.join(", ", validParams)));
-                        result.setContent(content);
-                        return result;
+                        return toolError(ResultCode.INVALID_ARGUMENT,
+                                "未知参数: " + key + "，有效参数为: " + String.join(", ", validParams));
                     }
                 }
             }
-            return handler.apply(arguments);
+            try {
+                return handler.apply(arguments);
+            } catch (ToolResultException e) {
+                return toolError(e.getResultCode(), e.getMessage());
+            }
         }
+    }
+
+    /** 构造带 ResultCode 的工具错误结果；文本只用于展示，不参与成败判断。 */
+    private static CallToolResult toolError(ResultCode code, String message) {
+        CallToolResult result = new CallToolResult();
+        List<ToolContent> content = new ArrayList<>();
+        content.add(ToolContent.text(message));
+        result.setContent(content);
+        result.setResultCode(code);
+        return result;
     }
 
     /**

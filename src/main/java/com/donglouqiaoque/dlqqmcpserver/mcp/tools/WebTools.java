@@ -28,8 +28,8 @@ import java.util.Map;
  *
  * <p>两个工具共用同一套凭据与重试策略：</p>
  * <ul>
- *   <li>{@code dlqq_web_search} → {@code POST /v1/tools/search}</li>
- *   <li>{@code dlqq_web_fetch}  → {@code POST /v1/tools/fetch}</li>
+ *   <li>{@code dlqq_deepseek_web_search} → {@code POST /v1/tools/search}</li>
+ *   <li>{@code dlqq_deepseek_web_fetch}  → {@code POST /v1/tools/fetch}</li>
  * </ul>
  *
  * <p>配置读取当前工作区的 settings.properties：base URL、API Key 环境变量名、超时、条数上限等。
@@ -76,7 +76,7 @@ public final class WebTools {
         registerWebFetchTool(server);
     }
 
-    // ==================== dlqq_web_search ====================
+    // ==================== dlqq_deepseek_web_search ====================
 
     private static void registerWebSearchTool(McpServer server) {
         Map<String, Object> properties = new HashMap<>();
@@ -105,7 +105,7 @@ public final class WebTools {
 
         ToolInputSchema inputSchema = new ToolInputSchema(properties, Collections.singletonList("query"));
 
-        server.addTool("dlqq_web_search",
+        server.addTool("dlqq_deepseek_web_search",
                 "联网搜索（DeepSeek Web Search API：POST /v1/tools/search）。返回标题、链接、站点、时间、"
                         + "摘要（snippet）、详细摘要（summary）、权威度与相关度评分，可选返回网页正文。"
                         + "需要 API Key：读取环境变量（默认 DEEPSEEK_API_KEY，可用 settings.properties 的 "
@@ -135,7 +135,7 @@ public final class WebTools {
                             payload.addProperty("ori_question", oriQuestion);
                         }
 
-                        JsonObject response = callApi(SEARCH_PATH, payload, "dlqq_web_search");
+                        JsonObject response = callApi(SEARCH_PATH, payload, "dlqq_deepseek_web_search");
                         return textResult(formatSearchResponse(query, count, response, needContent));
                     } catch (WebException e) {
                         return error(e.getMessage());
@@ -146,7 +146,7 @@ public final class WebTools {
         );
     }
 
-    // ==================== dlqq_web_fetch ====================
+    // ==================== dlqq_deepseek_web_fetch ====================
 
     private static void registerWebFetchTool(McpServer server) {
         Map<String, Object> properties = new HashMap<>();
@@ -165,7 +165,7 @@ public final class WebTools {
 
         ToolInputSchema inputSchema = new ToolInputSchema(properties, Collections.singletonList("url"));
 
-        server.addTool("dlqq_web_fetch",
+        server.addTool("dlqq_deepseek_web_fetch",
                 "网页抓取（DeepSeek Web Fetch API：POST /v1/tools/fetch）。返回页面标题与 Markdown 正文，"
                         + "适合把用户给的链接转成可读文本。需要 API Key：读取环境变量（默认 DEEPSEEK_API_KEY，"
                         + "可用 settings.properties 的 web.api.key.env 指定其他变量名，仅对当前工作区生效）；"
@@ -182,7 +182,7 @@ public final class WebTools {
                         JsonObject payload = new JsonObject();
                         payload.addProperty("url", url);
 
-                        JsonObject response = callApi(FETCH_PATH, payload, "dlqq_web_fetch");
+                        JsonObject response = callApi(FETCH_PATH, payload, "dlqq_deepseek_web_fetch");
                         return textResult(formatFetchResponse(url, response, maxChars));
                     } catch (WebException e) {
                         return error(e.getMessage());

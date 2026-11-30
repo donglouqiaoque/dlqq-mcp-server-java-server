@@ -429,12 +429,12 @@ When a graphical environment is available, the console **starts hidden in the sy
   "source-masked" and only their risk levels can be changed. The "Restore all" button to the right of "Restore default" is always
   available and clears all tool-policy overrides for the current workspace (with confirmation). Hiding/restoring tools notifies clients with `notifications/tools/list_changed`.
   The **Environment** tab shows Java
-  (version/vendor/install dir/JAR/heap) and Python (interpreter/version/pip/bleak) and offers buttons to open
-  directories, install/update BLE dependencies, and rebuild the Python environment (via `.runtime\make_python_env.bat`);
+  (version/vendor/install dir/JAR/heap) and Python (interpreter/version/pip/bleak); it offers buttons to open the Java/Python directories.
+  The "Open deploy directory" button is in the bottom "Output log" toolbar. bleak is MIT-licensed and bundled directly, so the
+  install/update-BLE-dependencies and rebuild-Python-environment buttons were removed;
   the **Credits** tab shows the author/contact, version and build time **in the system time zone**; the license body is read
   dynamically from `THIRD-PARTY-NOTICES.txt` (**the JAR directory, i.e. `.runtime`**, actual path shown); when missing, the
-  text area shows the expected path and the open button shows an error; it also offers buttons to open the deploy
-  directory and the author website;
+  text area shows the expected path and the open button shows an error; it also offers a button to open the author website;
 - The menu bar centre shows "联系作者：https://www.donglouqiaoque.com" (click to open the default browser); the
   "Refresh" button is on its right with a small right margin; **the Refresh button refreshes the currently selected tab**:
   Sessions refreshes the table, Config reloads the property list, Tool Management reloads the tool policy, BLE refreshes backend status/device lists, UART/USB re-enumerate devices, WiFi refreshes
@@ -600,7 +600,7 @@ All settings live in `<workspace>/.dlqq/settings/settings.properties` (the works
 
 - Write operations create missing parent directories.
 - Delete operations (`dlqq_delete_file`, `dlqq_delete_dir`) open a JFrame confirmation showing the target; cancel returns “operation cancelled”.
-- Batch replace (`dlqq_replace_text_in_dir`) returns a per-file report and respects the AI rule files.
+- Batch replace (`dlqq_replace_text_in_dir`) returns a per-file report and respects the AI rule files. It reuses the file-extension scope of the most recent `dlqq_search_text_in_dir` call with the same directory and search text; if no such search was recorded, the call is rejected **before** any approval prompt is shown.
 - Line-based edits accept `end_line = -1` (end of file); out-of-range values are clamped.
 - Text operations support `charset`; the default is UTF-8. Binary reads/writes use hex text.
 
@@ -728,8 +728,8 @@ Parameter lists below: `name` = required, `[name]` = optional. Path parameters a
 
 | Tool | Parameters | Notes |
 |------|------------|-------|
-| `dlqq_web_search` | `query`*, `[count]`, `[need_content]`, `[ori_question]` | Calls `POST /v1/tools/search`; returns title/url/site/date/snippet/summary/authority/rerank score, optional page content |
-| `dlqq_web_fetch` | `url`*, `[max_chars]` | Calls `POST /v1/tools/fetch`; returns page title and Markdown body |
+| `dlqq_deepseek_web_search` | `query`*, `[count]`, `[need_content]`, `[ori_question]` | Calls `POST /v1/tools/search`; returns title/url/site/date/snippet/summary/authority/rerank score, optional page content |
+| `dlqq_deepseek_web_fetch` | `url`*, `[max_chars]` | Calls `POST /v1/tools/fetch`; returns page title and Markdown body |
 
 Both tools share one set of settings (stored per workspace in `settings.properties`; **only the environment
 variable name is stored, never the Key itself**):
@@ -1114,8 +1114,8 @@ Gitignore-style syntax (`*.log`, `build/`, `/config.txt`, `!important.log`, `**/
 
 | Tool | Resource risk | Peripheral risk | Default visibility |
 |---|---|---|---|
-| dlqq_web_search | Risky | Safe | Full access |
-| dlqq_web_fetch | Risky | Safe | Full access |
+| dlqq_deepseek_web_search | Risky | Safe | Full access |
+| dlqq_deepseek_web_fetch | Risky | Safe | Full access |
 
 #### 4.5 Archive (2)
 

@@ -42,7 +42,7 @@
 | `dlqq_replace_lines_in_file` | 替换文件指定行范围的内容（支持字符集） |
 | `dlqq_insert_text_in_file` | 在文件指定行插入内容（支持字符集） |
 | `dlqq_replace_text_in_file` | 替换文件中的文本（支持正则，支持字符集） |
-| `dlqq_replace_text_in_dir` | 在目录下所有文件中批量替换文本（支持正则，遵循AI规则） |
+| `dlqq_replace_text_in_dir` | 在目录下所有文件中批量替换文本（支持正则，遵循AI规则；沿用最近一次相同目录/搜索文本的 `dlqq_search_text_in_dir` 搜索范围，未搜索过会直接拒绝） |
 | `dlqq_remove_text_in_file` | 删除文件中匹配的文本（支持正则，相当于替换为空） |
 | `dlqq_delete_file` | 删除文件（带确认对话框） |
 | `dlqq_copy_file` | 复制文件 |
@@ -82,8 +82,8 @@
 
 | 工具名称 | 描述 |
 |---------|------|
-| `dlqq_web_search` | 联网搜索：调用 `POST /v1/tools/search`，返回标题/链接/站点/时间/摘要/详细摘要/权威度/相关度，可选返回正文 |
-| `dlqq_web_fetch` | 网页抓取：调用 `POST /v1/tools/fetch`，返回页面标题与 Markdown 正文 |
+| `dlqq_deepseek_web_search` | 联网搜索：调用 `POST /v1/tools/search`，返回标题/链接/站点/时间/摘要/详细摘要/权威度/相关度，可选返回正文 |
+| `dlqq_deepseek_web_fetch` | 网页抓取：调用 `POST /v1/tools/fetch`，返回页面标题与 Markdown 正文 |
 
 两个工具共用同一套配置（都保存在工作区 `settings.properties`，**只存环境变量名，不存 Key**）：
 
@@ -2925,9 +2925,9 @@ settings.json
   默认值来自 `resources/tool_policy.txt`，修改只写入该工作区 settings 目录下的 `tool_policy.txt`（与 `settings.properties` 同级），可修改风险等级和已注册工具的可见程度（完全访问 / 仅可查看 / 已被隐藏）；
   源码屏蔽工具的可见程度固定显示为“源码屏蔽”，只能修改风险等级；「恢复默认」右侧的「恢复全部」始终可用，可清除当前工作区全部工具策略覆盖、恢复内置默认值（执行前会确认）；
   隐藏/恢复工具后会向客户端推送工具列表变更通知；
-  **环境**选项卡展示 Java（版本/供应商/安装目录/JAR/堆内存）与 Python（解释器/版本/pip/bleak）信息，并提供打开目录、
-  安装/更新 BLE 依赖、重建 Python 环境（调用 `.runtime\make_python_env.bat`）的入口；
-  **版权鸣谢**选项卡展示作者/联系作者、版本与**按系统时区显示**的构建时间；许可正文动态读取 `THIRD-PARTY-NOTICES.txt`（**jar 同级目录，即 `.runtime`**，界面显示实际路径），文件不存在时文本框提示未找到并给定期望路径、点击「打开第三方许可文件」弹出错误；另提供打开部署目录/作者网站按钮；
+  **环境**选项卡展示 Java（版本/供应商/安装目录/JAR/堆内存）与 Python（解释器/版本/pip/bleak）信息，并提供打开 Java/Python 目录的入口；
+  「打开部署目录」按钮位于底部「输出日志」工具栏；bleak 为 MIT 协议随包分发，不再提供安装/更新 BLE 依赖或重建 Python 环境按钮；
+  **版权鸣谢**选项卡展示作者/联系作者、版本与**按系统时区显示**的构建时间；许可正文动态读取 `THIRD-PARTY-NOTICES.txt`（**jar 同级目录，即 `.runtime`**，界面显示实际路径），文件不存在时文本框提示未找到并给定期望路径、点击「打开第三方许可文件」弹出错误；另提供「访问作者网站」按钮；
 - 窗口菜单栏显示中文名「鸫楼桥鹊MCP服务器控制台」（下拉含"隐藏到托盘 / 退出服务器"），右侧为「刷新」按钮（靠右留出间距）；
   **「刷新」按钮刷新当前选中选项卡**：会话管理刷新表格；配置重新读取属性列表；工具管理重新读取工具策略；BLE 刷新后端状态/设备列表；UART、USB 重新枚举设备；
   WiFi 刷新网卡与连接状态；环境重新检测 Java/Python 信息；版权鸣谢重新读取许可文件；各选项卡内部不再单独放"刷新"按钮；
@@ -3172,8 +3172,8 @@ DSH 官方 `@deepseek-ai/dsh-mcp-client` 不发送 `_meta`，所有对话共享�
 
 | 工具名称 | 资源风险 | 外设风险 | 默认隐藏状态 |
 |---|---|---|---|
-| dlqq_web_search | 风险 | 无危 | 完全访问 |
-| dlqq_web_fetch | 风险 | 无危 | 完全访问 |
+| dlqq_deepseek_web_search | 风险 | 无危 | 完全访问 |
+| dlqq_deepseek_web_fetch | 风险 | 无危 | 完全访问 |
 
 #### 4.5 压缩解压（2）
 

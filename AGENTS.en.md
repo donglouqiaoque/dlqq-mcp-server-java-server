@@ -196,7 +196,7 @@ src/main/java/com/donglouqiaoque/dlqqmcpserver/
 │   ├── transport/                  # McpTransport, StdioTransport (stdio), HttpTransport (Streamable HTTP)
 │   └── tools/                      # AITools (registry), DeviceTools (peripheral tools) and tool implementations
 ├── device/                        # UartDevices/UsbDevices/WifiDevices/BleDevices + console tab panels
-├── env/                           # EnvTabPanel (Environment tab: Java/Python detection, deps, rebuild)
+├── env/                           # EnvTabPanel (Environment tab: read-only Java/Python detection and open dirs)
 └── utils/                          # FileUtils, AIRulesUtils, CalculatorUtils
 src/main/resources/
 ├── py/ble_service.py               # headless BLE backend (bleak + stdin/stdout JSON, Java child process)
@@ -231,6 +231,13 @@ aborted; `no_wait` background calls are unbounded.
 when the target is at most 1 MiB / 20,000 lines and line-level similarity is >= 90% (changed lines
 <= `max(3, old lines x 10%)`), the tool is downgraded to risky; otherwise it stays high-risk.
 Oversized, undecodable or diff-failed cases always remain high-risk.
+`dlqq_replace_text_in_dir` is pre-checked before approval as well: it reuses the file-extension scope of the most
+recent `dlqq_search_text_in_dir` call with the same directory and search text. When no search was recorded, or the
+requested file types exceed that scope, the call fails immediately with an error result and **no approval prompt is shown**.
+Always run `dlqq_search_text_in_dir` with the same arguments first.
+Tool outcomes are determined by `CallToolResult.resultCode`: success is `SUCCESS`; failures use
+`FAILURE` / `DENIED` / `CANCELLED` / `TIMEOUT` / `INVALID_ARGUMENT` / `NOT_FOUND`. `isSuccess()` checks only the
+result code and never parses response text or prefixes.
 
 Runtime directories (single global location, created on first start): under
 `<jar dir>/.dlqq/` — `workspace_config.json` (path -> hash), `cache/<workspace hash>` (cache; workspace level only, no per-session split), `data/` (shared BLE scripts/icons), `log/{stdio,http}/<startup time>.log` (one file per
@@ -267,12 +274,13 @@ support the four documented states (full access / view-only / hidden) and source
 risk levels are editable for every tool. The "Restore all" button to the right of "Restore default" is always available and
 clears all tool-policy overrides for the current workspace (with confirmation). Hiding/restoring tools notifies clients with `notifications/tools/list_changed`.
 The `Environment` tab shows Java (version/vendor/install dir/JAR/heap) and Python (interpreter/version/pip/bleak)
-and provides buttons to open directories, install/update BLE dependencies, and rebuild the Python environment
-(via `.runtime\make_python_env.bat`).
+and provides buttons to open the Java/Python directories; the "Open deploy directory" button is in the bottom
+"Output log" toolbar. bleak is MIT-licensed and bundled directly, so the BLE dependency install/update and
+Python environment rebuild buttons are no longer provided.
 The `Credits` tab shows the author/contact, version and the build time **in the system time zone**; the license body is
 **read dynamically** from `THIRD-PARTY-NOTICES.txt` (**the JAR directory, i.e. `.runtime`**; the actual path is shown);
 when the file is missing the text area shows the expected path and the open button shows an error dialog; the tab also
-offers buttons to open the deploy directory and the author website.
+offers a button to open the author website.
 The **Refresh button refreshes the currently selected tab**: Sessions refreshes the table; Config reloads the property list;
 Tool Management reloads the tool policy; BLE refreshes backend status/device lists; UART and USB re-enumerate devices;
 WiFi refreshes interfaces and connection status; Environment re-detects Java/Python; Credits reloads the license file.
@@ -291,7 +299,7 @@ only "Exit server" terminates the MCP server process.
 ## 6. Tool overview
 
 **120** tools in total. Implementations live in `mcp/tools/`; parameters are documented in [README.en.md](README.en.md).
-Two web tools exist: `dlqq_web_search` / `dlqq_web_fetch`, both backed by the DeepSeek Web Tools API (`web.*` settings
+Two web tools exist: `dlqq_deepseek_web_search` / `dlqq_deepseek_web_fetch`, both backed by the DeepSeek Web Tools API (`web.*` settings
 are per workspace and store only the *name* of the environment variable holding the API Key).
 Of the 13 project build/chip/run/debug tools, `dlqq_build_project` is restored (resource RISK, no per-call approval); the
 other 12 stay commented out. Of the 13 script-path setters, `dlqq_set_build_script` is restored (resource HIGH, needs
@@ -304,7 +312,7 @@ use the new names (`dlqq_kill_command`, ...).
 | File operations | 21 | read/write/create/overwrite/append, line edits, text replace, copy/move/rename, BOM, binary, zip |
 | Directory operations | 8 | mdir, mdirs, tree listing, recursive copy, ... |
 | Search | 4 | files, directories, text in a directory, text in one file |
-| Web | 2 | `dlqq_web_search`, `dlqq_web_fetch` (DeepSeek Web Tools API; `web.*` settings are per workspace and store only the Key's env-var name) |
+| Web | 2 | `dlqq_deepseek_web_search`, `dlqq_deepseek_web_fetch` (DeepSeek Web Tools API; `web.*` settings are per workspace and store only the Key's env-var name) |
 | Dialogs | 3 | text input, confirmation, file picker (Swing) |
 | UART | 5 | console tab; addressed by COM name, multiple ports at once, send/receive/log |
 | BLE | 11 | console tab (Java Swing); includes `dlqq_check_bluetooth_open`; headless Python bleak backend, addressed by MAC |

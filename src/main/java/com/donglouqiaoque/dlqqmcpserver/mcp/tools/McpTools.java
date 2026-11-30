@@ -1,5 +1,7 @@
 package com.donglouqiaoque.dlqqmcpserver.mcp.tools;
 
+import com.donglouqiaoque.dlqqmcpserver.mcp.protocol.McpSchema.ResultCode;
+import com.donglouqiaoque.dlqqmcpserver.mcp.protocol.ToolResultException;
 import java.io.*;
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
@@ -519,14 +521,25 @@ public class McpTools {
     }
 
     /**
-     * 执行脚本文件（返回字符串结果，兼容旧代码）
+     * 执行脚本文件（返回字符串结果，兼容旧代码）。
+     *
+     * <p>失败时抛出带 ResultCode 的异常，调用方不再通过文本前缀判断成败。</p>
+     *
      * @param scriptPath 脚本路径
      * @param operationName 操作名称(用于日志)
      * @param configKey 配置项key(用于提示)
      * @return 执行结果字符串
      */
     private static String executeScriptString(String scriptPath, String operationName, String configKey) {
-        return executeScript(scriptPath, operationName, configKey).output;
+        ScriptResult result = executeScript(scriptPath, operationName, configKey);
+        if (result.success) {
+            return result.output;
+        }
+        String message = result.output == null ? "" : result.output;
+        if (message.startsWith("✗ ")) {
+            message = message.substring(2);
+        }
+        throw new ToolResultException(ResultCode.FAILURE, message);
     }
 
     /**
@@ -1764,7 +1777,11 @@ public class McpTools {
         put("search.max.files", "1000");
         put("search.max.file.size", String.valueOf(10 * 1024 * 1024)); // 10MB
         put("search.max.results", "50");
-        put("search.text.extensions", ".java,.c,.cpp,.h,.hpp,.cs,.py,.js,.ts,.html,.css,.json,.xml,.yaml,.yml,.md,.txt,.sh,.bat,.properties,.gradle,.ini");
+        put("search.text.extensions", ".java,.c,.h,.cpp,.hpp,.cc,.cxx,.cs,.py,.rb,.go,.rs,.kt,.swift,.php,.scala,.lua,.pl,"
+                + ".js,.jsx,.mjs,.cjs,.ts,.tsx,.vue,.svelte,.html,.htm,.css,.scss,.less,.sass,"
+                + ".json,.xml,.xsd,.xsl,.yaml,.yml,.toml,.ini,.conf,.cfg,.properties,.gradle,"
+                + ".md,.markdown,.rst,.txt,.csv,.sql,"
+                + ".sh,.bash,.zsh,.bat,.cmd,.ps1,.mk,.cmake");
 
         // 动态工具管理（被移除的工具名，逗号分隔）
         put("mcp.tools.excluded", "");

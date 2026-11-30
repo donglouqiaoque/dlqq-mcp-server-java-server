@@ -1,8 +1,11 @@
 package com.donglouqiaoque.dlqqmcpserver.mcp.tools;
 
+import com.donglouqiaoque.dlqqmcpserver.mcp.protocol.McpSchema.ResultCode;
+import com.donglouqiaoque.dlqqmcpserver.mcp.protocol.ToolResultException;
 import com.donglouqiaoque.dlqqmcpserver.utils.AIRulesUtils;
 import com.donglouqiaoque.dlqqmcpserver.utils.FileAccessGuard;
 import com.donglouqiaoque.dlqqmcpserver.utils.FileUtils;
+import com.donglouqiaoque.dlqqmcpserver.utils.SessionScope;
 import com.donglouqiaoque.dlqqmcpserver.utils.Workspace;
 import com.github.difflib.DiffUtils;
 import com.github.difflib.patch.AbstractDelta;
@@ -16,6 +19,7 @@ import java.nio.channels.Channels;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
 import java.nio.charset.Charset;
+import java.nio.charset.MalformedInputException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
@@ -49,8 +53,84 @@ public class FileTools {
     private static final Map<String, Boolean> fileBomTracker = new ConcurrentHashMap<>();
 
     // 目录搜索记录：记录目录搜索时使用的文件扩展名
-    // key: "目录路径|搜索模式|是否正则", value: 搜索时使用的文件扩展名列表
+    // key: "会话ID|目录路径|搜索模式|是否正则"，value: 搜索时使用的文件扩展名列表
+    // 按会话隔离：搜索记录代表「某个会话搜过什么」这一行为，
+    // 不能被其它会话复用（否则 A 会话搜过的结果会让 B 会话跳过"先搜索"的约束）。
     private static final Map<String, List<String>> dirSearchTracker = new ConcurrentHashMap<>();
+
+    /**
+     * 最近一次目录搜索的统计信息（扫描文件数、读取失败文件）。
+     * 用 ThreadLocal 保存：一次工具调用在同一线程内完成，避免跨请求串数据。
+     */
+    private static final ThreadLocal<String> LAST_SEARCH_STATS = new ThreadLocal<>();
+    /** 失败返回辅助：直接抛出带 ResultCode 的异常，调用方不再解析文本。 */
+    private static String denied(String message) {
+        throw new ToolResultException(ResultCode.DENIED, message);
+    }
+
+    private static String cancelled(String message) {
+        throw new ToolResultException(ResultCode.CANCELLED, message);
+    }
+
+    private static String notFound(String message) {
+        throw new ToolResultException(ResultCode.NOT_FOUND, message);
+    }
+
+    /**
+     * dlqq_replace_text_in_dir 的审批前预检。
+     *
+     * <p>该工具是资源高危（H），若把「是否先搜索过」「扩展名是否超范围」这类纯内存校验
+     * 放在工具体里，用户会先被要求批准一个注定失败的写操作。这里在
+     * {@link com.donglouqiaoque.dlqqmcpserver.mcp.policy.ToolPolicy#decide} 里提前执行，
+     * 失败时抛出带 ResultCode 的异常，不进入审批。</p>
+     *
+     * @param arguments 工具调用参数
+     */
+    public static void precheckReplaceTextInDir(Map<String, Object> arguments) {
+        if (arguments == null) {
+            return;
+        }
+        String dirPath = asText(arguments.get("dir_path"));
+        String searchText = asText(arguments.get("search_text"));
+
+        // 参数完全缺失时交给工具体报错（那里文案更具体），这里不重复拦截
+        if (dirPath == null || searchText == null || searchText.isEmpty()) {
+            return;
+        }
+
+        String mode = asText(arguments.get("mode"));
+        boolean useRegex = "regex".equalsIgnoreCase(mode == null ? "text" : mode);
+        List<String> extensions = resolveReplaceExtensions(arguments.get("file_extensions"));
+        checkReplaceExtensions(dirPath, searchText, useRegex, extensions);
+    }
+
+    /** 预检用：与 replaceTextInDir 保持一致的扩展名解析规则。 */
+    private static List<String> resolveReplaceExtensions(Object fileExtensionsObj) {
+        List<String> provided = new ArrayList<>();
+        if (fileExtensionsObj instanceof List<?> list) {
+            for (Object ext : list) {
+                if (ext instanceof String text && !text.isBlank()) {
+                    provided.add(text.toLowerCase());
+                }
+            }
+        }
+        if (!provided.isEmpty()) {
+            return provided;
+        }
+        return Arrays.asList(
+            "java", "txt", "md", "xml", "json", "properties", "yml", "yaml",
+            "html", "htm", "js", "css", "py", "c", "cpp", "h", "hpp",
+            "bat", "cmd", "sh", "ini", "conf", "cfg"
+        );
+    }
+
+    private static String asText(Object value) {
+        if (value == null) {
+            return null;
+        }
+        String text = String.valueOf(value).trim();
+        return text.isEmpty() ? null : text;
+    }
 
     /**
      * 记录文件读取的行范围
@@ -326,9 +406,9 @@ public class FileTools {
         if (Workspace.requiresApproval(resolved) && !isInsideProject(path)) {
             boolean confirmed = showOutsideProjectConfirmDialog(path, operation);
             if (!confirmed) {
-                return "【操作已取消】用户拒绝了在【项目目录外】执行 " + operation + " 操作\n"
+                return cancelled("用户拒绝了在【项目目录外】执行 " + operation + " 操作\n"
                         + "目标路径: " + resolved + "\n"
-                        + "项目路径: " + getWorkingDirectory();
+                        + "项目路径: " + getWorkingDirectory());
             }
         }
         return null;
@@ -471,15 +551,15 @@ public class FileTools {
             try {
                 boolean completed = latch.await(5, TimeUnit.MINUTES);
                 if (!completed) {
-                    return "【操作已取消】等待用户确认超时";
+                    return cancelled("等待用户确认超时");
                 }
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
-                return "【操作已取消】等待被中断";
+                return cancelled("等待被中断");
             }
 
             if (!result[0]) {
-                return "【操作已取消】用户拒绝了在【项目目录外】执行 " + operation + " 操作";
+                return cancelled("用户拒绝了在【项目目录外】执行 " + operation + " 操作");
             }
         }
         return null; // 允许执行
@@ -1532,14 +1612,14 @@ public class FileTools {
         // ========== 读取验证 ==========
         // 检查文件是否被修改过
         if (isFileModified(filePath)) {
-            return "【拒绝修改】文件已被修改过，读取记录已重置。请先重新读取文件内容，确认最新状态后再修改。";
+            throw new ToolResultException(ResultCode.DENIED, "文件已被修改过，读取记录已重置。请先重新读取文件内容，确认最新状态后再修改。");
         }
 
         // 检查是否已读取要修改的所有行
         List<Integer> unreadLines = checkUnreadLines(filePath, startLine, endLine);
         if (!unreadLines.isEmpty()) {
             StringBuilder errorMsg = new StringBuilder();
-            errorMsg.append("【拒绝修改】您尚未读取以下行，请先使用 dlqq_read_file 读取后再修改：\n");
+            errorMsg.append("您尚未读取以下行，请先使用 dlqq_read_file 读取后再修改：\n");
             int showCount = Math.min(unreadLines.size(), 10);
             for (int i = 0; i < showCount; i++) {
                 errorMsg.append("  - 第 ").append(unreadLines.get(i)).append(" 行\n");
@@ -1548,7 +1628,7 @@ public class FileTools {
                 errorMsg.append("  ... 还有 ").append(unreadLines.size() - 10).append(" 行未读取\n");
             }
             errorMsg.append("\n建议：使用 dlqq_read_file 读取第 ").append(startLine).append(" 行到第 ").append(endLine).append(" 行的内容。");
-            return errorMsg.toString();
+            throw new ToolResultException(ResultCode.DENIED, errorMsg.toString());
         }
 
         // 保存被删除的内容（用于对比）
@@ -1691,14 +1771,14 @@ public class FileTools {
         // ========== 读取验证 ==========
         // 检查文件是否被修改过
         if (isFileModified(filePath)) {
-            return "【拒绝修改】文件已被修改过，读取记录已重置。请先重新读取文件内容，确认最新状态后再修改。";
+            throw new ToolResultException(ResultCode.DENIED, "文件已被修改过，读取记录已重置。请先重新读取文件内容，确认最新状态后再修改。");
         }
 
         // 检查是否已读取要修改的所有行
         List<Integer> unreadLines = checkUnreadLines(filePath, startLine, endLine);
         if (!unreadLines.isEmpty()) {
             StringBuilder errorMsg = new StringBuilder();
-            errorMsg.append("【拒绝修改】您尚未读取以下行，请先使用 dlqq_read_file 读取后再修改：\n");
+            errorMsg.append("您尚未读取以下行，请先使用 dlqq_read_file 读取后再修改：\n");
             // 显示前10个未读取的行号
             int showCount = Math.min(unreadLines.size(), 10);
             for (int i = 0; i < showCount; i++) {
@@ -1708,7 +1788,7 @@ public class FileTools {
                 errorMsg.append("  ... 还有 ").append(unreadLines.size() - 10).append(" 行未读取\n");
             }
             errorMsg.append("\n建议：使用 dlqq_read_file 读取第 ").append(startLine).append(" 行到第 ").append(endLine).append(" 行的内容。");
-            return errorMsg.toString();
+            throw new ToolResultException(ResultCode.DENIED, errorMsg.toString());
         }
 
         // 保存原始内容（用于对比）
@@ -1722,7 +1802,7 @@ public class FileTools {
 
         // 检查新内容是否为空，拒绝写入空内容
         if (newContent == null || newContent.isEmpty()) {
-            return "【拒绝修改】不能使用空文本替换文件内容。如需删除这些行，请使用 dlqq_remove_lines_in_file 工具；如需清空文件，请使用 dlqq_clear_file 工具。";
+            return denied("操作被拒绝：请先读取文件或检查输入内容");
         }
 
         // 准备新内容行
@@ -1879,7 +1959,7 @@ public class FileTools {
         // ========== 读取验证 ==========
         // 检查文件是否被修改过
         if (isFileModified(filePath)) {
-            return "【拒绝修改】文件已被修改过，读取记录已重置。请先重新读取文件内容，确认最新状态后再修改。";
+            return denied("操作被拒绝：请先读取文件或检查输入内容");
         }
 
         // 插入操作需要检查插入位置的上下文是否已读取
@@ -1889,17 +1969,17 @@ public class FileTools {
         List<Integer> unreadLines = checkUnreadLines(filePath, checkStart, checkEnd);
         if (!unreadLines.isEmpty()) {
             StringBuilder errorMsg = new StringBuilder();
-            errorMsg.append("【拒绝修改】您尚未读取插入位置附近的行，请先使用 dlqq_read_file 读取后再修改：\n");
+            errorMsg.append("您尚未读取插入位置附近的行，请先使用 dlqq_read_file 读取后再修改：\n");
             for (Integer unreadLine : unreadLines) {
                 errorMsg.append("  - 第 ").append(unreadLine).append(" 行\n");
             }
             errorMsg.append("\n建议：使用 dlqq_read_file 读取第 ").append(checkStart).append(" 行到第 ").append(checkEnd).append(" 行的内容，了解插入位置的上下文。");
-            return errorMsg.toString();
+            throw new ToolResultException(ResultCode.DENIED, errorMsg.toString());
         }
 
         // 检查插入内容是否为空，拒绝插入空内容
         if (content == null || content.isEmpty()) {
-            return "【拒绝修改】不能使用空文本插入文件。如需清空文件，请使用 dlqq_clear_file 工具。";
+            return denied("操作被拒绝：请先读取文件或检查输入内容");
         }
 
         // 准备插入内容（支持多行）
@@ -2006,7 +2086,7 @@ public class FileTools {
         // 检查文件大小
         long fileSize = Files.size(path);
         if (fileSize > MAX_FILE_SIZE_FOR_REPLACE) {
-            return "【拒绝修改】文件过大（" + (fileSize / 1024 / 1024) + "MB），超过限制（" + (MAX_FILE_SIZE_FOR_REPLACE / 1024 / 1024) + "MB）。请使用 replace_lines_in_file 工具按行范围修改。";
+            return denied("文件过大（" + (fileSize / 1024 / 1024) + "MB），超过限制（" + (MAX_FILE_SIZE_FOR_REPLACE / 1024 / 1024) + "MB）。请使用 replace_lines_in_file 工具按行范围修改。");
         }
 
         // 解析字符集，默认为 UTF-8
@@ -2022,7 +2102,7 @@ public class FileTools {
         // ========== 读取验证 ==========
         // 检查文件是否被修改过
         if (isFileModified(filePath)) {
-            return "【拒绝修改】文件已被修改过，读取记录已重置。请先重新读取文件内容，确认最新状态后再修改。";
+            return denied("操作被拒绝：请先读取文件或检查输入内容");
         }
 
         // 读取文件所有行用于验证
@@ -2051,9 +2131,9 @@ public class FileTools {
         if (!unreadLines.isEmpty()) {
             StringBuilder errorMsg = new StringBuilder();
             if (isRangeMode) {
-                errorMsg.append("【拒绝修改】您尚未读取指定行范围的内容。您尚未读取以下行：\n");
+                errorMsg.append("您尚未读取指定行范围的内容。您尚未读取以下行：\n");
             } else {
-                errorMsg.append("【拒绝修改】文本替换需要了解文件全部内容。您尚未读取以下行：\n");
+                errorMsg.append("文本替换需要了解文件全部内容。您尚未读取以下行：\n");
             }
             int showCount = Math.min(unreadLines.size(), 10);
             for (int i = 0; i < showCount; i++) {
@@ -2067,7 +2147,7 @@ public class FileTools {
             } else {
                 errorMsg.append("\n建议：使用 dlqq_read_file 读取整个文件内容，或传入start_line/end_line参数指定修改范围。");
             }
-            return errorMsg.toString();
+            throw new ToolResultException(ResultCode.DENIED, errorMsg.toString());
         }
 
         String content = Files.readString(path, cs);
@@ -2085,14 +2165,14 @@ public class FileTools {
                 while (matcher.find()) {
                     replaceCount++;
                     if (replaceCount > MAX_REGEX_MATCHES) {
-                        return "【拒绝修改】匹配次数过多（超过" + MAX_REGEX_MATCHES + "次），可能存在灾难性回溯风险。请优化正则表达式或缩小修改范围。";
+                        return denied("匹配次数过多（超过" + MAX_REGEX_MATCHES + "次），可能存在灾难性回溯风险。请优化正则表达式或缩小修改范围。");
                     }
                     matcher.appendReplacement(sb, Matcher.quoteReplacement(replaceText));
                 }
 
                 // 检查是否有匹配
                 if (replaceCount == 0) {
-                    return "【未替换】未找到匹配的正则表达式: " + searchText;
+                    return notFound("未找到匹配的正则表达式: " + searchText);
                 }
 
                 matcher.appendTail(sb);
@@ -2103,7 +2183,7 @@ public class FileTools {
         } else {
             // 普通文本替换
             if (!content.contains(searchText)) {
-                return "【未替换】未找到文本: " + searchText;
+                return notFound("未找到文本: " + searchText);
             }
 
             // 统计匹配次数
@@ -2121,7 +2201,7 @@ public class FileTools {
         if (replaceCount > 0) {
             // 检查替换后的内容是否为空，拒绝写入空内容
             if (newContent == null || newContent.isEmpty()) {
-                return "【拒绝修改】替换后的内容为空。文本替换操作不能导致文件内容被完全删除。如需清空文件，请使用 dlqq_clear_file 工具。";
+                return denied("操作被拒绝：请先读取文件或检查输入内容");
             }
             // 根据原文件 BOM 状态写入，保留 BOM
             writeFileWithBomControl(path, newContent, cs, filePath);
@@ -2982,6 +3062,9 @@ public class FileTools {
         final Pattern finalRegex = regex;
         final String finalSearchPattern = searchPattern;
         final boolean finalInsideProject = insideProject;
+        // 收集读取失败的文件，避免"搜不到内容却毫无提示"
+        final List<String> failedFiles = Collections.synchronizedList(new ArrayList<>());
+        final int[] scanned = new int[] {0};
 
         try (var paths = Files.walk(path)) {
             paths.filter(Files::isRegularFile)
@@ -2996,16 +3079,24 @@ public class FileTools {
                 })
                 .limit(maxFiles > 0 ? maxFiles : Long.MAX_VALUE)
                 .forEach(p -> {
+                    scanned[0]++;
                     try {
                         searchInFile(p, finalRegex, finalSearchPattern, useRegex, ignoreCase, finalResults);
-                    } catch (IOException e) {
-                        // 跳过读取失败的文件
+                    } catch (IOException | RuntimeException e) {
+                        if (failedFiles.size() < 5) {
+                            failedFiles.add(p.getFileName() + " (" + e.getClass().getSimpleName() + ")");
+                        }
                     }
                 });
         }
 
         // 记录搜索使用的文件扩展名，用于后续替换验证
         recordDirSearch(searchPath, pattern, useRegex, textExtensions);
+
+        // 把扫描统计与失败文件挂到结果上（通过特殊提示项传递，避免改签名）
+        LAST_SEARCH_STATS.set("扫描 " + scanned[0] + " 个文件"
+                + (failedFiles.isEmpty() ? "" : "，其中 " + failedFiles.size() + " 个读取失败: "
+                        + String.join(", ", failedFiles)));
 
         return finalResults;
     }
@@ -3018,7 +3109,7 @@ public class FileTools {
      * @param extensions 文件扩展名列表
      */
     private static void recordDirSearch(String dirPath, String pattern, boolean useRegex, List<String> extensions) {
-        String key = FileUtils.normalizePath(dirPath) + "|" + pattern + "|" + useRegex;
+        String key = dirSearchKey(dirPath, pattern, useRegex);
         // 保存扩展名（统一小写，不带点）
         List<String> normalizedExts = extensions.stream()
             .map(ext -> ext.toLowerCase().startsWith(".") ? ext.toLowerCase().substring(1) : ext.toLowerCase())
@@ -3027,19 +3118,17 @@ public class FileTools {
     }
 
     /**
-     * 检查替换时的文件扩展名是否在搜索记录的范围内
-     * @param dirPath 目录路径
-     * @param searchPattern 搜索模式
-     * @param useRegex 是否使用正则
-     * @param replaceExtensions 替换时的文件扩展名列表
-     * @return 如果允许替换返回null，否则返回错误信息
+     * 检查替换时的文件扩展名是否在搜索记录的范围内。
+     * 不满足时抛出带 ResultCode 的 ToolResultException。
      */
-    private static String checkReplaceExtensions(String dirPath, String searchPattern, boolean useRegex, List<String> replaceExtensions) {
-        String key = FileUtils.normalizePath(dirPath) + "|" + searchPattern + "|" + useRegex;
+    private static void checkReplaceExtensions(String dirPath, String searchPattern, boolean useRegex,
+                                               List<String> replaceExtensions) {
+        String key = dirSearchKey(dirPath, searchPattern, useRegex);
         List<String> searchExts = dirSearchTracker.get(key);
 
         if (searchExts == null || searchExts.isEmpty()) {
-            return "【错误】未找到对应的搜索记录。请先使用 dlqq_search_text_in_dir 进行搜索，然后再执行替换操作。";
+            throw new ToolResultException(ResultCode.DENIED,
+                    "未找到对应的搜索记录。请先使用 dlqq_search_text_in_dir 进行搜索，然后再执行替换操作。");
         }
 
         // 标准化替换扩展名
@@ -3057,13 +3146,20 @@ public class FileTools {
         }
 
         if (!invalidExts.isEmpty()) {
-            return "【错误】替换时的文件类型超出了搜索时的范围。\n" +
-                   "搜索时允许的文件类型: " + String.join(", ", searchExts) + "\n" +
-                   "替换时尝试使用的文件类型: " + String.join(", ", normalizedReplaceExts) + "\n" +
-                   "不允许的文件类型: " + String.join(", ", invalidExts);
+            throw new ToolResultException(ResultCode.DENIED,
+                    "替换时的文件类型超出了搜索时的范围。\n"
+                            + "搜索时允许的文件类型: " + String.join(", ", searchExts) + "\n"
+                            + "替换时尝试使用的文件类型: " + String.join(", ", normalizedReplaceExts) + "\n"
+                            + "不允许的文件类型: " + String.join(", ", invalidExts));
         }
+    }
 
-        return null; // 验证通过
+    /**
+     * 构造目录搜索记录的 key（含会话标识，实现按会话隔离）。
+     */
+    private static String dirSearchKey(String dirPath, String pattern, boolean useRegex) {
+        return SessionScope.currentSessionId() + "|" + FileUtils.normalizePath(dirPath)
+                + "|" + pattern + "|" + useRegex;
     }
 
     /**
@@ -3108,7 +3204,8 @@ public class FileTools {
 
         // 搜索文件
         searchInFile(path, regex, searchPattern, useRegex, ignoreCase, results);
-
+        LAST_SEARCH_STATS.set("扫描单个文件 " + path.getFileName()
+                + (results.isEmpty() ? "，未命中" : ""));
         return results;
     }
 
@@ -3127,80 +3224,61 @@ public class FileTools {
     }
 
     /**
-     * 在单个文件中搜索文本 - 使用流式读取，支持大文件
+     * 在单个文件中搜索文本。
+     *
+     * <p>实现方式：先按行读入内存，再对每一行做匹配，最后用滑动窗口拼上下文。
+     * 旧实现用「读到匹配行后继续 readLine 取后 3 行」，会把这些行从主循环里消费掉，
+     * 导致紧随其后的匹配被跳过（连续多行命中时只能报第一条），
+     * 同时 contextBuffer 还会重复累积。改为整文件读入后不再有此问题。</p>
+     *
+     * <p>内存风险可控：调用方已按 {@code search.max.file.size}（默认 10MB）过滤文件大小。</p>
      */
     private static void searchInFile(Path file, Pattern regex, String searchPattern,
                                      boolean useRegex, boolean ignoreCase,
                                      List<TextSearchResult> results) throws IOException {
         // 搜索也算读取：登记快照，后续文本写入以此为基准
         FileAccessGuard.recordRead(file);
-        // 使用流式读取，避免大文件导致内存溢出
-        List<String> contextBuffer = new ArrayList<>(); // 保存前后3行上下文
-        int lineNumber = 0;
 
-        try (BufferedReader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
-            String line;
-            while ((line = reader.readLine()) != null) {
-                lineNumber++;
+        List<String> lines;
+        try {
+            lines = Files.readAllLines(file, StandardCharsets.UTF_8);
+        } catch (MalformedInputException e) {
+            // 非 UTF-8 文本（GBK/其它编码）时退回按 ISO-8859-1 读取，避免整文件被跳过
+            lines = Files.readAllLines(file, StandardCharsets.ISO_8859_1);
+        }
 
-                boolean matched;
-                if (useRegex) {
-                    matched = regex.matcher(line).find();
-                } else {
-                    String checkLine = ignoreCase ? line.toLowerCase() : line;
-                    matched = checkLine.contains(searchPattern);
-                }
+        final int contextSize = 3;
+        for (int i = 0; i < lines.size(); i++) {
+            String line = lines.get(i);
 
-                if (matched) {
-                    // 构建上下文：需要前3行，当前行，后3行
-                    List<String> context = new ArrayList<>();
-
-                    // 添加前3行（从contextBuffer中）
-                    int startIdx = Math.max(0, contextBuffer.size() - 3);
-                    for (int i = startIdx; i < contextBuffer.size(); i++) {
-                        String[] parts = contextBuffer.get(i).split("\n", 2);
-                        int ctxLineNum = Integer.parseInt(parts[0]);
-                        context.add("    " + String.format("%4d", ctxLineNum) + " | " + parts[1]);
-                    }
-
-                    // 添加当前行（标记为匹配行）
-                    context.add(">>> " + String.format("%4d", lineNumber) + " | " + line);
-
-                    // 读取后3行
-                    int linesAfter = 0;
-                    StringBuilder afterBuffer = new StringBuilder();
-                    String afterLine;
-                    while (linesAfter < 3 && (afterLine = reader.readLine()) != null) {
-                        lineNumber++;
-                        linesAfter++;
-                        context.add("    " + String.format("%4d", lineNumber) + " | " + afterLine);
-                        afterBuffer.append(lineNumber).append("\n").append(afterLine).append("\n");
-                    }
-
-                    results.add(new TextSearchResult(
-                        file.toString(),
-                        lineNumber - linesAfter, // 当前匹配行的行号
-                        line,
-                        context
-                    ));
-
-                    // 将后读取的行添加到contextBuffer
-                    if (afterBuffer.length() > 0) {
-                        String[] afterLines = afterBuffer.toString().split("\n");
-                        for (int i = 0; i < afterLines.length - 1; i += 2) {
-                            if (i + 1 < afterLines.length) {
-                                contextBuffer.add(afterLines[i] + "\n" + afterLines[i + 1]);
-                            }
-                        }
-                    }
-                }
-
-                // 维护contextBuffer（只保留最近3行）
-                contextBuffer.add(lineNumber + "\n" + line);
-                if (contextBuffer.size() > 3) {
-                    contextBuffer.remove(0);
-                }
+            boolean matched;
+            if (useRegex) {
+                matched = regex.matcher(line).find();
+            } else {
+                String checkLine = ignoreCase ? line.toLowerCase() : line;
+                matched = checkLine.contains(searchPattern);
             }
+            if (!matched) {
+                continue;
+            }
+
+            int lineNumber = i + 1;
+            List<String> context = new ArrayList<>();
+
+            // 前 3 行
+            int from = Math.max(0, i - contextSize);
+            for (int k = from; k < i; k++) {
+                context.add("    " + String.format("%4d", k + 1) + " | " + lines.get(k));
+            }
+            // 当前匹配行
+            context.add(">>> " + String.format("%4d", lineNumber) + " | " + line);
+            // 后 3 行
+            int to = Math.min(lines.size() - 1, i + contextSize);
+            for (int k = i + 1; k <= to; k++) {
+                context.add("    " + String.format("%4d", k + 1) + " | " + lines.get(k));
+            }
+
+            results.add(new TextSearchResult(file.toString(), lineNumber, line, context));
         }
     }
 
@@ -3208,12 +3286,25 @@ public class FileTools {
      * 格式化搜索结果为字符串
      */
     public static String formatSearchResults(List<TextSearchResult> results, int maxResults) {
+        String stats = LAST_SEARCH_STATS.get();
+        LAST_SEARCH_STATS.remove();
+
         if (results.isEmpty()) {
-            return "未找到匹配的文本";
+            StringBuilder empty = new StringBuilder();
+            empty.append("【未找到】没有匹配的内容。");
+            if (stats != null) {
+                empty.append("\n").append(stats).append("。");
+            }
+            empty.append("\n可能原因：搜索模式不匹配（正则 vs 普通文本）、file_extensions 未包含目标类型、")
+                 .append("文件超过 search.max.file.size、或目标被 .aiignore/.aireadrules 忽略。");
+            return empty.toString();
         }
 
         StringBuilder sb = new StringBuilder();
         sb.append("找到 ").append(results.size()).append(" 处匹配\n");
+        if (stats != null) {
+            sb.append("（").append(stats).append("）\n");
+        }
         sb.append("=" .repeat(60)).append("\n\n");
 
         int displayCount = maxResults > 0 ? Math.min(results.size(), maxResults) : results.size();
@@ -3221,7 +3312,9 @@ public class FileTools {
         for (int i = 0; i < displayCount; i++) {
             TextSearchResult r = results.get(i);
             sb.append("[").append(i + 1).append("] ").append(r.filePath).append("\n");
-            sb.append("    第 ").append(r.lineNumber).append(" 行: ").append(truncate(r.lineContent, 80)).append("\n");
+            // 行内容放宽到 200 字符：80 太短，中文行/长代码行会被截得看不出内容
+            sb.append("    第 ").append(r.lineNumber).append(" 行: ")
+              .append(truncate(r.lineContent, 200)).append("\n");
             sb.append("    上下文:\n");
             for (String ctx : r.contextLines) {
                 sb.append("    ").append(ctx).append("\n");
@@ -3230,7 +3323,8 @@ public class FileTools {
         }
 
         if (results.size() > displayCount) {
-            sb.append("... 还有 ").append(results.size() - displayCount).append(" 处匹配未显示\n");
+            sb.append("... 还有 ").append(results.size() - displayCount).append(" 处匹配未显示")
+              .append("（可调大 max_results 或缩小搜索范围）\n");
         }
 
         return sb.toString();
@@ -3289,10 +3383,7 @@ public class FileTools {
             : defaultExtensions;
 
         // 验证替换时的文件扩展名是否在搜索记录的范围内（搜索时使用相同的搜索文本和正则设置）
-        String extCheckResult = checkReplaceExtensions(dirPath, searchText, useRegex, extensions);
-        if (extCheckResult != null) {
-            return extCheckResult;
-        }
+        checkReplaceExtensions(dirPath, searchText, useRegex, extensions);
 
         int max = (maxFiles != null && maxFiles > 0) ? maxFiles : 100;
 
@@ -3320,7 +3411,7 @@ public class FileTools {
         }
 
         if (matchedFiles.isEmpty()) {
-            return "【未找到】目录下没有匹配的文件类型: " + String.join(", ", extensions);
+            return denied("目录下没有匹配的文件类型: " + String.join(", ", extensions));
         }
 
         // 逐个文件执行替换
@@ -3430,7 +3521,7 @@ public class FileTools {
                 Matcher matcher = pattern.matcher(content);
 
                 if (!matcher.find()) {
-                    return "【未替换】未找到匹配";
+                    return notFound("未找到匹配内容");
                 }
 
                 matcher.reset();
@@ -3446,7 +3537,7 @@ public class FileTools {
             }
         } else {
             if (!content.contains(searchText)) {
-                return "【未替换】未找到文本";
+                return notFound("未找到匹配内容");
             }
 
             int index = 0;
@@ -3460,7 +3551,7 @@ public class FileTools {
 
         if (replaceCount > 0) {
             if (newContent == null || newContent.isEmpty()) {
-                return "【拒绝修改】替换后的内容为空";
+                return denied("操作被拒绝：请先读取文件或检查输入内容");
             }
             // 根据原文件 BOM 状态写入，保留 BOM
             writeFileWithBomControl(path, newContent, cs, filePath);
@@ -3468,7 +3559,7 @@ public class FileTools {
             return "【替换成功】共替换 " + replaceCount + " 处";
         }
 
-        return "【未替换】";
+        return notFound("未找到匹配内容");
     }
 
     /**

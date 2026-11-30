@@ -72,7 +72,7 @@ public class AITools {
         registerSearchTextInFileTool(server);     // dlqq_search_text_in_file
 
         // ========== 联网工具（DeepSeek Web Tools API） ==========
-        WebTools.registerTools(server);            // dlqq_web_search / dlqq_web_fetch
+        WebTools.registerTools(server);            // dlqq_deepseek_web_search / dlqq_deepseek_web_fetch
 
         // ========== 对话框工具 (22-24) ==========
         registerDialogTextTool(server);           // dlqq_dialog_text
@@ -480,11 +480,6 @@ public class AITools {
 
                 try {
                     String report = FileTools.removeLinesInFile(filePath, startLine, endLine, charset);
-                    // 检查是否被拒绝修改
-                    if (report.startsWith("【拒绝修改】")) {
-                        return errorResult(report + "\n\n【读取示例】\n请使用以下命令读取目标内容：\n" +
-                            "{\"file_path\": \"" + filePath + "\", \"start_line\": " + startLine + ", \"end_line\": " + endLine + "}");
-                    }
                     return textResult(report);
                 } catch (IOException e) {
                     return errorResult("操作失败: " + e.getMessage());
@@ -588,7 +583,7 @@ public class AITools {
                         // 读取失败时不阻断，交由后续逻辑处理
                     }
                     if (!expected.equals(actual)) {
-                        return errorResult("【拒绝修改】第 " + startLine + "-" + endLine
+                        return errorResult("第 " + startLine + "-" + endLine
                                 + " 行与 expected_text 不一致，未做任何改动。\n\n实际内容:\n" + actual);
                     }
                 }
@@ -637,11 +632,6 @@ public class AITools {
 
                 try {
                     String report = FileTools.replaceLinesInFile(filePath, startLine, endLine, content, charset);
-                    // 检查是否被拒绝修改
-                    if (report.startsWith("【拒绝修改】")) {
-                        return errorResult(report + "\n\n【读取示例】\n请使用以下命令读取目标内容：\n" +
-                            "{\"file_path\": \"" + filePath + "\", \"start_line\": " + startLine + ", \"end_line\": " + endLine + "}");
-                    }
                     return textResult(report);
                 } catch (IOException e) {
                     return errorResult("操作失败: " + e.getMessage());
@@ -699,14 +689,6 @@ public class AITools {
 
                 try {
                     String report = FileTools.insertTextInFile(filePath, line, content, charset);
-                    // 检查是否被拒绝修改
-                    if (report.startsWith("【拒绝修改】")) {
-                        // 计算建议读取的范围（插入点前后5行）
-                        int readStart = Math.max(1, line - 5);
-                        int readEnd = line + 5;
-                        return errorResult(report + "\n\n【读取示例】\n请使用以下命令读取插入位置附近的上下文：\n" +
-                            "{\"file_path\": \"" + filePath + "\", \"start_line\": " + readStart + ", \"end_line\": " + readEnd + "}");
-                    }
                     return textResult(report);
                 } catch (IOException e) {
                     return errorResult("操作失败: " + e.getMessage());
@@ -786,14 +768,6 @@ public class AITools {
                 try {
                     boolean useRegex = "regex".equalsIgnoreCase(mode);
                     String report = FileTools.replaceTextInFile(filePath, searchText, replaceText, useRegex, charset, startLine, endLine);
-                    // 检查是否被拒绝修改或未找到匹配
-                    if (report.startsWith("【拒绝修改】")) {
-                        return errorResult(report + "\n\n【读取示例】\n请使用以下命令读取文件全部内容：\n" +
-                            "{\"file_path\": \"" + filePath + "\", \"start_line\": 1, \"end_line\": -1}");
-                    }
-                    if (report.startsWith("【未替换】")) {
-                        return errorResult(report);
-                    }
                     return textResult(report);
                 } catch (IOException e) {
                     return errorResult("操作失败: " + e.getMessage());
@@ -864,14 +838,6 @@ public class AITools {
                 try {
                     boolean useRegex = "regex".equalsIgnoreCase(mode);
                     String report = FileTools.removeTextInFile(filePath, searchText, useRegex, charset, startLine, endLine);
-                    // 检查是否被拒绝修改或未找到匹配
-                    if (report.startsWith("【拒绝修改】")) {
-                        return errorResult(report + "\n\n【读取示例】\n请使用以下命令读取文件全部内容：\n" +
-                            "{\"file_path\": \"" + filePath + "\", \"start_line\": 1, \"end_line\": -1}");
-                    }
-                    if (report.startsWith("【未替换】")) {
-                        return errorResult(report);
-                    }
                     return textResult(report);
                 } catch (IOException e) {
                     return errorResult("操作失败: " + e.getMessage());
@@ -961,10 +927,6 @@ public class AITools {
                 try {
                     boolean useRegex = "regex".equalsIgnoreCase(mode);
                     String report = FileTools.replaceTextInDir(dirPath, searchText, replaceText, useRegex, charset, fileExtensions, maxFiles);
-                    // 检查是否被取消
-                    if (report.startsWith("【操作已取消】")) {
-                        return errorResult(report);
-                    }
                     return textResult(report);
                 } catch (IOException e) {
                     return errorResult("操作失败: " + e.getMessage());
@@ -1751,8 +1713,9 @@ public class AITools {
                     // 读取配置
                     int maxFiles = getSearchConfigInt("search.max.files", 1000);
                     long maxFileSize = getSearchConfigLong("search.max.file.size", 10 * 1024 * 1024); // 默认10MB
-                    String defaultExtensions = getSearchConfigString("search.text.extensions", 
-                        ".java,.c,.cpp,.h,.hpp,.cs,.py,.js,.ts,.html,.css,.json,.xml,.yaml,.yml,.md,.txt,.sh,.bat,.properties,.gradle,.ini");
+                    // 默认扩展名统一从 McpTools.DEFAULT_PROPERTIES 取，避免两处硬编码不一致
+                    String defaultExtensions = getSearchConfigString("search.text.extensions",
+                        McpTools.getDefaultProperties().get("search.text.extensions"));
 
                     // 如果未指定扩展名，使用默认配置
                     if (fileExtensions == null || fileExtensions.isEmpty()) {
@@ -1986,47 +1949,28 @@ public class AITools {
     // ==================== 工具方法 ====================
 
     /**
-     * 创建文本结果。
-     * 若文本属于拒绝/取消/失败类（无权限、用户拒绝、规则拦截等），
-     * 自动转为错误结果（isError=true），避免被当成正常返回。
+     * 创建成功结果。成功/失败只由 ResultCode 判断，不解析文本。
      */
     private CallToolResult textResult(String text) {
-        if (isRefusal(text)) {
-            return errorResult(text);
-        }
+        return result(ResultCode.SUCCESS, text);
+    }
+
+    /**
+     * 创建失败结果。
+     */
+    private CallToolResult errorResult(String error) {
+        return result(ResultCode.FAILURE, error);
+    }
+
+    /**
+     * 创建指定结果码的结果。
+     */
+    private CallToolResult result(ResultCode code, String text) {
         CallToolResult result = new CallToolResult();
-        result.setError(false);
         List<ToolContent> content = new ArrayList<>();
         content.add(ToolContent.text(text));
         result.setContent(content);
-        return result;
-    }
-
-    /**
-     * 判断工具输出是否属于拒绝/取消/失败类，需要以错误返回。
-     */
-    private boolean isRefusal(String text) {
-        if (text == null || text.isEmpty()) {
-            return false;
-        }
-        String[] prefixes = {"【拒绝", "【操作已取消】", "【失败", "✗", "错误：", "错误:", "[错误]"};
-        for (String prefix : prefixes) {
-            if (text.startsWith(prefix)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /**
-     * 创建错误结果
-     */
-    private CallToolResult errorResult(String error) {
-        CallToolResult result = new CallToolResult();
-        result.setError(true);
-        List<ToolContent> content = new ArrayList<>();
-        content.add(ToolContent.error(error));
-        result.setContent(content);
+        result.setResultCode(code);
         return result;
     }
 
@@ -2236,7 +2180,7 @@ public class AITools {
             arguments -> {
                 List<String> names = parseToolNames(arguments);
                 if (names.isEmpty()) {
-                    return textResult("✗ 错误：请提供要隐藏的工具名（tool_names）");
+                    return errorResult("错误：请提供要隐藏的工具名（tool_names）");
                 }
                 McpServer.ToolChangeResult result = server.disableTools(names);
                 McpTools.saveExcludedToolNames(server.getDisabledTools());
@@ -2283,7 +2227,7 @@ public class AITools {
             arguments -> {
                 List<String> names = parseToolNames(arguments);
                 if (names.isEmpty()) {
-                    return textResult("✗ 错误：请提供要恢复显示的工具名（tool_names）");
+                    return errorResult("错误：请提供要恢复显示的工具名（tool_names）");
                 }
                 List<String> restored = server.enableTools(names);
                 McpTools.saveExcludedToolNames(server.getDisabledTools());
@@ -2371,10 +2315,10 @@ public class AITools {
                 Object nameValue = arguments == null ? null : arguments.get("name");
                 String toolName = nameValue == null ? "" : String.valueOf(nameValue).trim();
                 if (toolName.isEmpty()) {
-                    return textResult("✗ 错误：请提供要调用的工具名（name）");
+                    return errorResult("错误：请提供要调用的工具名（name）");
                 }
                 if ("dlqq_mcp_run_tools".equals(toolName)) {
-                    return textResult("✗ 错误：dlqq_mcp_run_tools 不能调用自身");
+                    return errorResult("错误：dlqq_mcp_run_tools 不能调用自身");
                 }
 
                 Map<String, Object> toolArguments = new LinkedHashMap<>();
@@ -2388,11 +2332,11 @@ public class AITools {
                 try {
                     CallToolResult result = server.invokeToolDirect(toolName, toolArguments);
                     if (result == null) {
-                        return textResult("✗ 工具不存在或未注册: " + toolName + "（服务端没有该工具，无法调用）");
+                        return errorResult("工具不存在或未注册: " + toolName + "（服务端没有该工具，无法调用）");
                     }
                     return result;
                 } catch (Exception e) {
-                    return textResult("✗ 调用工具失败: " + toolName + " -> " + e.getMessage());
+                    return errorResult("调用工具失败: " + toolName + " -> " + e.getMessage());
                 }
             }
         );
@@ -2416,14 +2360,14 @@ public class AITools {
                 Object raw = arguments == null ? null : arguments.get("path");
                 String path = raw == null ? "" : String.valueOf(raw).trim();
                 if (path.isEmpty()) {
-                    return textResult("✗ 错误：请提供工作区目录（path）");
+                    return errorResult("错误：请提供工作区目录（path）");
                 }
                 if (!Workspace.isValidDirectory(path)) {
-                    return textResult("✗ 设置失败：工作区必须是已存在的绝对目录: " + path + "\n当前工作区保持不变: " + Workspace.getRoot());
+                    return errorResult("设置失败：工作区必须是已存在的绝对目录: " + path + "\n当前工作区保持不变: " + Workspace.getRoot());
                 }
                 Path target = Workspace.resolve(path);
                 if (Workspace.touchesDlqq(target)) {
-                    return textResult("✗ 设置失败：工作区不能位于 .dlqq 目录下: " + target
+                    return errorResult("设置失败：工作区不能位于 .dlqq 目录下: " + target
                             + "\n当前工作区保持不变: " + Workspace.getRoot());
                 }
                 // 目标工作区与当前一致：直接返回，不弹任何窗口
@@ -2444,12 +2388,12 @@ public class AITools {
                                 + "是否允许切换？"
                 );
                 if (!confirmed) {
-                    return textResult("【操作已取消】用户拒绝了工作区切换\n当前工作区: " + Workspace.getRoot());
+                    return errorResult("用户拒绝了工作区切换\n当前工作区: " + Workspace.getRoot());
                 }
                 try {
                     Workspace.setRoot(path);
                 } catch (IllegalArgumentException e) {
-                    return textResult("✗ 设置失败：" + e.getMessage());
+                    return errorResult("设置失败：" + e.getMessage());
                 }
                 return textResult("工作区已设置（仅本次运行有效，不持久化）\n===================\n\n"
                         + "当前工作区: " + Workspace.getRoot() + "\n"
@@ -2539,7 +2483,7 @@ public class AITools {
                                 + "是否允许重置？"
                 );
                 if (!confirmed) {
-                    return textResult("【操作已取消】用户拒绝了重置工作区\n当前工作区: " + Workspace.getRoot());
+                    return errorResult("用户拒绝了重置工作区\n当前工作区: " + Workspace.getRoot());
                 }
                 Workspace.resetToDefault();
                 return textResult("工作区已重置\n===================\n\n"
@@ -2578,15 +2522,15 @@ public class AITools {
                         : String.valueOf(arguments.get("operation_mode")).trim();
                 if ((resourceMode == null || resourceMode.isEmpty())
                         && (operationMode == null || operationMode.isEmpty())) {
-                    return textResult("✗ 请至少提供 resource_mode（资源权限）或 operation_mode（操作权限）之一");
+                    return errorResult("请至少提供 resource_mode（资源权限）或 operation_mode（操作权限）之一");
                 }
                 // 参数校验必须在审批之前：非法权限值直接报错，不弹审批窗口
                 if (resourceMode != null && !resourceMode.isEmpty() && resourceRank(resourceMode) < 0) {
-                    return textResult("✗ 参数错误：resource_mode 非法（" + resourceMode
+                    return errorResult("参数错误：resource_mode 非法（" + resourceMode
                             + "），可选值：chat / readonly / workspace / approval / highrisk / full");
                 }
                 if (operationMode != null && !operationMode.isEmpty() && operationRank(operationMode) < 0) {
-                    return textResult("✗ 参数错误：operation_mode 非法（" + operationMode
+                    return errorResult("参数错误：operation_mode 非法（" + operationMode
                             + "），可选值：readonly / approval / highrisk / full");
                 }
                 // 特殊规则：降权/同级直接执行，提权必须用户批准
@@ -2609,7 +2553,7 @@ public class AITools {
                                     + "权限配置文件: " + Workspace.getPermissionFile() + "\n\n"
                                     + "提权后 AI 可执行的操作范围会扩大，是否允许？");
                     if (!approved) {
-                        return textResult("【操作已取消】用户拒绝提升权限\n资源权限: " + Workspace.getPermissionLabel()
+                        return errorResult("用户拒绝提升权限\n资源权限: " + Workspace.getPermissionLabel()
                                 + "\n操作权限: " + Workspace.getOperationPermissionLabel());
                     }
                 }
@@ -2621,7 +2565,7 @@ public class AITools {
                         Workspace.setOperationPermission(operationMode);
                     }
                 } catch (IllegalArgumentException e) {
-                    return textResult("✗ 设置失败：" + e.getMessage());
+                    return errorResult("设置失败：" + e.getMessage());
                 }
                 return textResult("工作区权限已设置\n===================\n\n"
                         + "当前工作区: " + Workspace.getRoot() + "\n"

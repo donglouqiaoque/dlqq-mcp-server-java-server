@@ -38,7 +38,7 @@ public final class ToolApprovals {
     /** 取消时的返回文本（区分超时与拒绝）。 */
     public static String cancelledMessage(String toolName) {
         return DialogTools.lastApprovalTimedOut()
-                ? "【操作已取消】审批超时（工具总时限已到），操作未执行：" + toolName
-                : "【操作已取消】用户拒绝了本次操作：" + toolName;
+                ? "审批超时（工具总时限已到），操作未执行：" + toolName
+                : "用户拒绝了本次操作：" + toolName;
     }
 }
