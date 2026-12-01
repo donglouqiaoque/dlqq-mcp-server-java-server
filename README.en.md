@@ -3,7 +3,7 @@
 A **Model Context Protocol (MCP) server** written in Java. It provides local tool capabilities to AI agents (DeepSeek Harness, Qwen Code, Claude Code, Cursor, Cline, VS Code, Windsurf, …): files, serial ports, BLE, USB, Wi-Fi, Office, ZIP, screenshots, image conversion, and more.
 
 - **Transport**: stdio (default) and Streamable HTTP
-- **Tools**: 118 registered (plus 29 source-masked and 2 planned definitions — 149 in total); see [Tool risk levels and visibility](#tool-risk-levels-and-visibility)
+- **Tools**: 144 registered (plus 4 source-masked definitions — 148 in total); see [Tool risk levels and visibility](#tool-risk-levels-and-visibility)
 - **Runtime**: Java 25+ (**full JRE required**, see below)
 - **JAR name**: `dlqq_mcp_server.jar`
 
@@ -25,7 +25,7 @@ A **Model Context Protocol (MCP) server** written in Java. It provides local too
 - **Screen & images** – capture the desktop (with the real cursor drawn), convert SVG/PNG/JPG/GIF/BMP
 - **Office & ZIP** – Office → Markdown, Office format conversion, password-protected ZIP, multi-format unzip
 - **Calculators, command execution, project scripts**
-- **MCP management** – version/build time, hot-reload check, dynamic tool management, workspace root, properties, cleanup
+- **MCP management** – version/build time, dynamic tool management (risk/visibility), workspace root, properties, cleanup
 
 ## Requirements
 
@@ -318,14 +318,16 @@ The workspace is the **base directory for all relative paths** used by tools. De
 
 The workspace affects relative paths in file/directory/search/binary/ZIP/Office/image/screen/dialog/command tools, the script execution directory, BLE script directory, and the base of `.aiignore/.aiwriterules/.aireadrules`. Runtime data lives in `<jar dir>/.dlqq/` and is shared across sessions of the same workspace.
 
-## Dynamic tool management (temporarily refresh only)
+## Dynamic tool management
 
 | Tool | Purpose | Parameters |
 |------|---------|------------|
+| `dlqq_mcp_set_tool_state` | Set a tool's resource risk, peripheral risk and visibility (the tool can also target itself); writes the workspace `tool_policy.txt` and takes effect immediately | `tool_names` (array or comma-separated); `resource_risk` / `peripheral_risk`: `S`/`R`/`H` (or safe/risky/high-risk); `visibility`: `full` / `view_only` / `hidden` / `source_masked`. At least one state is required; omitted ones keep their current value |
 | `dlqq_mcp_refresh_tools` | Broadcast `notifications/tools/list_changed` only | none |
 
-- `dlqq_mcp_hide_tools`, `dlqq_mcp_show_tools`, `dlqq_mcp_reset_tools` and `dlqq_mcp_run_tools` are **source-masked**; hiding/restoring tools and calling tools by name are temporarily unavailable.
-- `mcp.tools.excluded` is still read by the server, but no tool can modify it right now.
+- Setting a tool to `hidden` also adds it to the runtime removed list and persists it in `mcp.tools.excluded`; switching back to `full` / `view_only` removes it, so hiding is always reversible.
+- `dlqq_mcp_set_tool_state` is itself a **source-masked** tool (not registered by default, but fully implemented). Source-masked tools keep the `source_masked` visibility; only their risk levels can be changed.
+- `dlqq_mcp_set_tool_state`, `dlqq_mcp_refresh_tools`, `dlqq_mcp_reset_tools` and `dlqq_mcp_run_tools` are **protected** and can never be removed at runtime.
 - Over HTTP, immediate client refresh requires an open SSE stream (`GET /mcp` with `Accept: text/event-stream`).
 - **Notification policy on connect**: the server does **not** push `notifications/tools/list_changed` immediately when a client connects. Only after `initialize` / `notifications/initialized`, if the client still has not requested `tools/list` within the delay (default **10 s**, configurable with `-Dmcp.listChanged.delay.ms=5000`), the server sends the notification once as a fallback. Any client message cancels it, and after `tools/list` it is never sent. A normal client that lists tools itself never receives it.
 
@@ -422,8 +424,11 @@ When a graphical environment is available, the console **starts hidden in the sy
   and lists every configuration property with its current and default value; double-click the "Current value" cell to save,
   and use "Restore default" for the selected row; the "Restore all" button to its right is always available and restores every
   configurable property of the current workspace to its default (with confirmation); switching a session or workspace reloads that workspace's configuration file.
-  The **Tool Management** tab follows the same session/workspace selection and shows **all tools, including source-masked tools**,
-  with their resource risk, peripheral risk and current visibility. Defaults come from `resources/tool_policy.txt`; changes are
+  The **Tool Management** tab follows the same session/workspace selection and lists **all tools, including source-masked tools**,
+  in four columns (tool name / resource risk / peripheral risk / current visibility). Risk and visibility are distinguished by colour and font:
+  resource/peripheral risk is grey for "safe", bold amber for "risky" and bold red for "high-risk"; visibility is green for "full access",
+  italic amber for "view only", italic purple for "hidden" and grey strikethrough for "source-masked".
+  Defaults come from `resources/tool_policy.txt`; changes are
   written only to `tool_policy.txt` in that workspace's settings directory (next to `settings.properties`). Risk levels are editable
   for every tool; visibility is editable for registered tools (full access / view-only / hidden), while source-masked tools stay at
   "source-masked" and only their risk levels can be changed. The "Restore all" button to the right of "Restore default" is always
@@ -874,7 +879,6 @@ Notes:
 | Tool | Parameters | Notes |
 |------|------------|-------|
 | `dlqq_get_mcp_version` | none | Version, compiled build time, manifest time, runtime info, workspace |
-| `dlqq_test_hot_reload` | none | Returns the hard-coded hot-reload marker |
 | `dlqq_mcp_remove_tools` | `tool_names`* | Remove and persist |
 | `dlqq_mcp_refresh_tools` | none | Push `tools/list_changed` only |
 | `dlqq_mcp_reset_tools` | none | Restore all removed tools |
@@ -893,6 +897,7 @@ Notes:
 ### Project script tools (13)
 
 Build/run/debug scripts are configured via `settings.properties` (`script.*`). **No built-in default paths**: when unset they return an error telling you to configure the path first.
+Execution tools are **Risky** (they run the configured script directly, no per-call approval), while the path setters are **High-risk** (every script-path change needs user approval).
 
 | Tool | Script key |
 |------|------------|
@@ -1236,7 +1241,7 @@ Gitignore-style syntax (`*.log`, `build/`, `/config.txt`, `!important.log`, `**/
 | dlqq_calculator_programmer | Safe | Safe | Full access |
 | dlqq_calculator_function | Safe | Safe | Full access |
 
-#### 4.15 MCP management and introspection (14)
+#### 4.15 MCP management and introspection (13)
 
 | Tool | Resource risk | Peripheral risk | Default visibility |
 |---|---|---|---|
@@ -1244,15 +1249,13 @@ Gitignore-style syntax (`*.log`, `build/`, `/config.txt`, `!important.log`, `**/
 | dlqq_get_mcp_properties | Safe | Safe | Full access |
 | dlqq_set_mcp_properties | High-risk (key+value required; protected keys rejected) | Safe | Full access |
 | dlqq_reset_mcp_properties | High-risk (key/keys/all; protected keys filtered; any failure fails all) | Safe | Full access |
-| dlqq_mcp_hide_tools | High-risk | Safe | Source-masked |
-| dlqq_mcp_show_tools | High-risk | Safe | Source-masked |
+| dlqq_mcp_set_tool_state | High-risk | Safe | Source-masked |
 | dlqq_mcp_refresh_tools | Safe | Safe | Full access |
 | dlqq_mcp_reset_tools | High-risk | Safe | Source-masked |
 | dlqq_mcp_run_tools | High-risk | Safe | Source-masked |
 | dlqq_clear_mcp_cache | Risky | Safe | Full access |
 | dlqq_clear_mcp_data | High-risk | Safe | Full access |
 | dlqq_clear_mcp_log | Risky | Safe | Full access |
-| dlqq_test_hot_reload | Safe | Safe | Source-masked |
 | dlqq_get_tool_list | Safe | Safe | Full access |
 | dlqq_get_tools_env | Safe | Safe | Full access |
 
@@ -1271,36 +1274,36 @@ Gitignore-style syntax (`*.log`, `build/`, `/config.txt`, `!important.log`, `**/
 | Tool | Resource risk | Peripheral risk | Default visibility |
 |---|---|---|---|
 | dlqq_build_project | Risky | Safe | Full access |
-| dlqq_rebuild_project | High-risk | Safe | Source-masked |
-| dlqq_run_project | High-risk | Safe | Source-masked |
-| dlqq_debug_project | High-risk | Safe | Source-masked |
-| dlqq_chip_erase | High-risk | Safe | Source-masked |
-| dlqq_chip_download | High-risk | Safe | Source-masked |
-| dlqq_erase_download | High-risk | Safe | Source-masked |
-| dlqq_build_run_project | High-risk | Safe | Source-masked |
-| dlqq_build_debug_project | High-risk | Safe | Source-masked |
-| dlqq_build_erase_download | High-risk | Safe | Source-masked |
-| dlqq_rebuild_run_project | High-risk | Safe | Source-masked |
-| dlqq_rebuild_debug_project | High-risk | Safe | Source-masked |
-| dlqq_rebuild_erase_download | High-risk | Safe | Source-masked |
+| dlqq_rebuild_project | Risky | Safe | Full access |
+| dlqq_run_project | Risky | Safe | Full access |
+| dlqq_debug_project | Risky | Safe | Full access |
+| dlqq_chip_erase | Risky | Safe | Full access |
+| dlqq_chip_download | Risky | Safe | Full access |
+| dlqq_erase_download | Risky | Safe | Full access |
+| dlqq_build_run_project | Risky | Safe | Full access |
+| dlqq_build_debug_project | Risky | Safe | Full access |
+| dlqq_build_erase_download | Risky | Safe | Full access |
+| dlqq_rebuild_run_project | Risky | Safe | Full access |
+| dlqq_rebuild_debug_project | Risky | Safe | Full access |
+| dlqq_rebuild_erase_download | Risky | Safe | Full access |
 
 #### 4.18 Project scripts (path settings, 13)
 
 | Tool | Resource risk | Peripheral risk | Default visibility |
 |---|---|---|---|
 | dlqq_set_build_script | High-risk | Safe | Full access |
-| dlqq_set_rebuild_script | Risky | Safe | Source-masked |
-| dlqq_set_run_script | Risky | Safe | Source-masked |
-| dlqq_set_debug_script | Risky | Safe | Source-masked |
-| dlqq_set_chip_erase_script | Risky | Safe | Source-masked |
-| dlqq_set_chip_download_script | Risky | Safe | Source-masked |
-| dlqq_set_erase_download_script | Risky | Safe | Source-masked |
-| dlqq_set_build_run_script | Risky | Safe | Source-masked |
-| dlqq_set_build_debug_script | Risky | Safe | Source-masked |
-| dlqq_set_build_erase_download_script | Risky | Safe | Source-masked |
-| dlqq_set_rebuild_run_script | Risky | Safe | Source-masked |
-| dlqq_set_rebuild_debug_script | Risky | Safe | Source-masked |
-| dlqq_set_rebuild_erase_download_script | Risky | Safe | Source-masked |
+| dlqq_set_rebuild_script | High-risk | Safe | Full access |
+| dlqq_set_run_script | High-risk | Safe | Full access |
+| dlqq_set_debug_script | High-risk | Safe | Full access |
+| dlqq_set_chip_erase_script | High-risk | Safe | Full access |
+| dlqq_set_chip_download_script | High-risk | Safe | Full access |
+| dlqq_set_erase_download_script | High-risk | Safe | Full access |
+| dlqq_set_build_run_script | High-risk | Safe | Full access |
+| dlqq_set_build_debug_script | High-risk | Safe | Full access |
+| dlqq_set_build_erase_download_script | High-risk | Safe | Full access |
+| dlqq_set_rebuild_run_script | High-risk | Safe | Full access |
+| dlqq_set_rebuild_debug_script | High-risk | Safe | Full access |
+| dlqq_set_rebuild_erase_download_script | High-risk | Safe | Full access |
 
 ## License
 

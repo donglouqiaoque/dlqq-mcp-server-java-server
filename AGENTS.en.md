@@ -267,8 +267,10 @@ without an active session; sessions sharing one workspace share the same `settin
 configuration property with its current and default value; double-click the "Current value" cell to save, and use
 "Restore default" for the selected row; the "Restore all" button to its right is always available and restores every configurable
 property of the current workspace to its default (with confirmation); switching a session or workspace reloads that workspace's configuration file.
-The `Tool Management` tab uses the same session/workspace selection and shows **all tools, including source-masked tools**,
-with resource risk, peripheral risk and current visibility. Defaults come from `resources/tool_policy.txt`; changes are
+The `Tool Management` tab uses the same session/workspace selection and lists **all tools, including source-masked tools**, in four
+columns (tool name / resource risk / peripheral risk / current visibility). Risk and visibility are distinguished by colour and font:
+grey "safe", bold amber "risky", bold red "high-risk"; green "full access", italic amber "view only", italic purple "hidden",
+grey strikethrough "source-masked". Defaults come from `resources/tool_policy.txt`; changes are
 written only to `tool_policy.txt` in that workspace's settings directory (next to `settings.properties`). Registered tools
 support the four documented states (full access / view-only / hidden) and source-masked tools stay at "source-masked";
 risk levels are editable for every tool. The "Restore all" button to the right of "Restore default" is always available and
@@ -298,13 +300,14 @@ only "Exit server" terminates the MCP server process.
 
 ## 6. Tool overview
 
-**120** tools in total. Implementations live in `mcp/tools/`; parameters are documented in [README.en.md](README.en.md).
+**144** tools in total. Implementations live in `mcp/tools/`; parameters are documented in [README.en.md](README.en.md).
 Two web tools exist: `dlqq_deepseek_web_search` / `dlqq_deepseek_web_fetch`, both backed by the DeepSeek Web Tools API (`web.*` settings
 are per workspace and store only the *name* of the environment variable holding the API Key).
-Of the 13 project build/chip/run/debug tools, `dlqq_build_project` is restored (resource RISK, no per-call approval); the
-other 12 stay commented out. Of the 13 script-path setters, `dlqq_set_build_script` is restored (resource HIGH, needs
-approval); the other 12 stay commented out. Of the 5 tool-management tools only `dlqq_mcp_refresh_tools` remains;
-`hide/show/reset/run` are temporarily source-masked. `dlqq_test_hot_reload` is still shielded; the background-program tools
+All 13 project build/chip/run/debug tools are registered again and are **resource RISK** (they run the configured script directly,
+no per-call approval). All 13 script-path setters are registered again and are **resource HIGH** (every script-path change needs
+user approval). Of the 5 tool-management tools only `dlqq_mcp_refresh_tools` remains;
+`dlqq_mcp_set_tool_state` (sets a tool's resource/peripheral risk and visibility, itself included) is source-masked but fully
+implemented; `reset/run` are source-masked as well. The background-program tools
 use the new names (`dlqq_kill_command`, ...).
 
 | Group | Count | Notes |
@@ -322,16 +325,16 @@ use the new names (`dlqq_kill_command`, ...).
 | Image / Office | 3 | image conversion, Office read and conversion |
 | Time / calculators | 4 | time 1 + calculators 3 |
 | Command execution & background | 18 | 3 command tools + 5 background managers per shell (new `dlqq_kill_*` names) |
-| MCP data/properties | 13 | version/property read+write, workspace, cleanup; only `dlqq_mcp_refresh_tools` remains (hide/show/reset/run source-masked) |
-| Project build / script setting | 2 | `dlqq_build_project` (resource RISK, runs directly once configured); `dlqq_set_build_script` (resource HIGH, setting the script needs approval) |
+| MCP data/properties | 13 | version/property read+write, workspace, cleanup; only `dlqq_mcp_refresh_tools` remains (`set_tool_state`/reset/run source-masked) |
+| Project build / script setting | 26 | 13 execution tools (`dlqq_build_project`, ..., resource RISK, run directly once configured) + 13 setters (`dlqq_set_*_script`, resource HIGH, every script-path change needs approval) |
 | Tool list / environment | 2 | `dlqq_get_tool_list`, `dlqq_get_tools_env` |
 
-**Dynamic tool management (refresh only for now)**: `dlqq_mcp_refresh_tools` stays fully accessible and only pushes `notifications/tools/list_changed`; `dlqq_mcp_hide_tools`, `dlqq_mcp_show_tools`, `dlqq_mcp_reset_tools` and `dlqq_mcp_run_tools` are **source-masked**. `mcp.tools.excluded` is still read by the server, but no tool can modify it right now; in HTTP mode a refresh needs an open SSE connection.
+**Dynamic tool management**: `dlqq_mcp_refresh_tools` stays fully accessible and only pushes `notifications/tools/list_changed`; `dlqq_mcp_set_tool_state` (sets a tool's resource/peripheral risk and visibility, itself included) is **source-masked but fully implemented**, and `dlqq_mcp_reset_tools` / `dlqq_mcp_run_tools` are source-masked as well. `mcp.tools.excluded` is still read by the server, but no registered tool can modify it right now; in HTTP mode a refresh needs an open SSE connection.
 
 **Workspace**: `dlqq_workspace_set` / `dlqq_workspace_get` / `dlqq_workspace_reset` / `dlqq_workspace_permission_set` / `dlqq_get_cwd_path`, plus the `--workspace <dir>` startup argument. The default workspace is the process CWD; when the CWD is unusable or a fallback is needed the server uses `<jar dir>/default_workspace` (the CWD is never a fallback target). **The workspace path is not persisted**. Permissions use two settings: `permission.resource.level` (resource, default chat for a new workspace) and `permission.operation.level` (operation, default chat). All other settings (`script.*`, `response.max.size`, `mcp.tools.excluded`, ...) are persisted in `<jar dir>/.dlqq/settings/<workspace hash>/settings.properties`, and switching the workspace reloads them. Relative paths, script working directories and AI rule bases are resolved against the workspace; cache, data and settings are all workspace-scoped (no per-session split) — cache lives at `<jar dir>/.dlqq/cache/<workspace hash>/` and AI may only read/write content inside that workspace cache directory.
 
 **Script tool rules**: `dlqq_build_project` / `dlqq_rebuild_project` / `dlqq_chip_*` / `dlqq_*erase_download` / `dlqq_run_project` / `dlqq_debug_project` and friends have **no built-in default script paths**. When unconfigured they fail with "configure the tool path first" and point at the matching `dlqq_set_*_script`. Settings are written under `script.*` in `<jar dir>/.dlqq/settings/<workspace hash>/settings.properties`.
-A script path can only be set through `dlqq_set_build_script` (**resource HIGH, needs user approval**); `dlqq_set_mcp_properties` / `dlqq_reset_mcp_properties` **reject protected keys before approval** (`script.*`, `permission.*`, `tool.policy.*`, `mcp.tools.*`). Running the configured `dlqq_build_project` is a **resource RISK operation and runs directly inside the workspace, without per-call approval**.
+A script path can only be set through the matching `dlqq_set_*_script` (**all resource HIGH, need user approval**); `dlqq_set_mcp_properties` / `dlqq_reset_mcp_properties` **reject protected keys before approval** (`script.*`, `permission.*`, `tool.policy.*`, `mcp.tools.*`). Running a configured script (`dlqq_build_project` / `dlqq_rebuild_project` / `dlqq_chip_*` / `dlqq_*erase_download` / `dlqq_run_project` / `dlqq_debug_project`, ...) is a **resource RISK operation and runs directly inside the workspace, without per-call approval**.
 
 ## 7. AI rule files
 
@@ -352,12 +355,11 @@ Scope: strictly enforced inside the project; outside the project a JFrame asks t
 - Restarting the server drops the SSE connection; the HTTP client (DSH, protocol 2025-11-25) does **not** reconnect SSE and does not re-run `initialize`/`tools/list`, so its tool list stays stale and added/removed tools remain invisible. **The client must be restarted.**
 - `notifications/tools/list_changed` only works while SSE is alive: without a server restart, when the tool set changes the client re-fetches `tools/list` about 2 ms after the push (measured).
 
-### Two diagnostic tools
+### Diagnostic tool
 
 | Tool | Notes |
 |------|-------|
 | `dlqq_get_mcp_version` | `Build time (in code, real value)` comes from `BuildInfo.BUILD_TIME` (injected at compile time by templating-maven-plugin); it does not change when the JAR is replaced without a restart. `JAR manifest build time (on disk)` reads the manifest, so it does change. A mismatch means the JAR was replaced but the process still runs old code. |
-| `dlqq_test_hot_reload` | Returns a hard-coded `HOT_RELOAD_TEST_MARK` (currently v4); change it and rebuild to verify that new code is loaded. |
 
 ### SSE and restarts (mechanism)
 
@@ -374,11 +376,11 @@ Scope: strictly enforced inside the project; outside the project a JFrame asks t
 5. Call `dlqq_get_mcp_version`: in-code time == on-disk time == the new value means loaded; an old in-code value means not loaded;
 6. If tools were added/removed/renamed or schemas changed, restart the client and check the tool list.
 
-### Dynamic tool management (refresh only for now)
+### Dynamic tool management
 
 - Only `dlqq_mcp_refresh_tools` is registered: it pushes `notifications/tools/list_changed` without changing the tool set; in HTTP mode the client must hold an open SSE connection.
-- `dlqq_mcp_hide_tools` / `dlqq_mcp_show_tools` / `dlqq_mcp_reset_tools` / `dlqq_mcp_run_tools` are **source-masked**; hiding/restoring tools and calling tools by name are temporarily unavailable.
-- `mcp.tools.excluded` is still read by the server, but no tool can modify it right now.
+- `dlqq_mcp_set_tool_state` / `dlqq_mcp_reset_tools` / `dlqq_mcp_run_tools` are **source-masked** (`set_tool_state` is fully implemented; uncomment its registration to enable it).
+- `mcp.tools.excluded` is still read by the server, but no registered tool can modify it right now.
 
 ## 9. Known limitations
 

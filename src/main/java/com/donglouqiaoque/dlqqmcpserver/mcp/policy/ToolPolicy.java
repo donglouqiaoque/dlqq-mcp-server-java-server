@@ -80,6 +80,7 @@ public final class ToolPolicy {
             "dlqq_get_mcp_properties",
             "dlqq_set_mcp_properties",
             "dlqq_reset_mcp_properties",
+            "dlqq_mcp_set_tool_state",
             "dlqq_workspace_set",
             "dlqq_workspace_get",
             "dlqq_workspace_reset",

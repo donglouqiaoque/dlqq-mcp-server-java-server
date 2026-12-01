@@ -113,7 +113,7 @@ public class McpServer {
 
     /** 不允许被移除的管理工具（否则无法恢复） */
     private static final Set<String> PROTECTED_TOOLS = Set.of(
-            "dlqq_mcp_remove_tools",
+            "dlqq_mcp_set_tool_state",
             "dlqq_mcp_refresh_tools",
             "dlqq_mcp_reset_tools",
             "dlqq_mcp_run_tools");
@@ -247,7 +247,7 @@ public class McpServer {
     }
 
     /**
-     * 恢复指定被移除的工具（dlqq_mcp_show_tools 使用）。
+     * 恢复指定被移除的工具（dlqq_mcp_set_tool_state 调回「完全访问 / 仅可查看」时使用）。
      *
      * @param names 要恢复的工具名
      * @return 实际恢复的工具名
@@ -273,8 +273,8 @@ public class McpServer {
     /**
      * 直接调用已注册工具，忽略“运行时移除/客户端可见性”限制。
      *
-     * <p>供 {@code dlqq_mcp_run_tools} 使用：即使工具已被 {@code dlqq_mcp_remove_tools}
-     * 移除、或客户端尚未加载，也按名称直接执行服务端已注册的处理器。</p>
+     * <p>供 {@code dlqq_mcp_run_tools} 使用：即使工具已被 {@code dlqq_mcp_set_tool_state}
+     * 设为「已被隐藏」、或客户端尚未加载，也按名称直接执行服务端已注册的处理器。</p>
      *
      * @param name      工具名
      * @param arguments 工具参数（可为 null）

@@ -78,7 +78,8 @@ dlqq_ble_subscribe|S|R|0
 dlqq_ble_unsubscribe|S|R|0
 dlqq_ble_get_log|S|S|0
 dlqq_check_bluetooth_open|S|S|0
-# Project build scripts: running the build is RISK; setting the build script is HIGH (needs approval)
+# Project script tools: running a configured script is RISK; setting a script path is HIGH (needs approval)
+# (the other build/chip/run/debug tools and script setters are listed at the end of this file)
 dlqq_build_project|R|S|0
 dlqq_set_build_script|H|S|0
 dlqq_mouse_move|S|R|0
@@ -109,8 +110,7 @@ dlqq_get_mcp_version|S|S|0
 dlqq_get_mcp_properties|S|S|0
 dlqq_set_mcp_properties|H|S|0
 dlqq_reset_mcp_properties|H|S|0
-dlqq_mcp_hide_tools|H|S|3
-dlqq_mcp_show_tools|H|S|3
+dlqq_mcp_set_tool_state|H|S|3
 dlqq_mcp_reset_tools|H|S|3
 dlqq_mcp_refresh_tools|S|S|0
 dlqq_mcp_run_tools|H|S|3
@@ -129,33 +129,30 @@ dlqq_get_cwd_path|S|S|0
 dlqq_deepseek_web_search|R|S|0
 dlqq_deepseek_web_fetch|R|S|0
 
-# Source-masked project build/chip/run/debug tools (kept in the policy catalog for tool management)
-dlqq_rebuild_project|R|S|3
-dlqq_chip_erase|H|S|3
-dlqq_chip_download|H|S|3
-dlqq_erase_download|H|S|3
-dlqq_build_erase_download|H|S|3
-dlqq_rebuild_erase_download|H|S|3
-dlqq_run_project|R|S|3
-dlqq_debug_project|R|S|3
-dlqq_build_run_project|R|S|3
-dlqq_build_debug_project|R|S|3
-dlqq_rebuild_run_project|R|S|3
-dlqq_rebuild_debug_project|R|S|3
+# Project script execution tools (run an already configured script): RISK
+dlqq_rebuild_project|R|S|0
+dlqq_chip_erase|R|S|0
+dlqq_chip_download|R|S|0
+dlqq_erase_download|R|S|0
+dlqq_build_erase_download|R|S|0
+dlqq_rebuild_erase_download|R|S|0
+dlqq_run_project|R|S|0
+dlqq_debug_project|R|S|0
+dlqq_build_run_project|R|S|0
+dlqq_build_debug_project|R|S|0
+dlqq_rebuild_run_project|R|S|0
+dlqq_rebuild_debug_project|R|S|0
 
-# Source-masked script-path setters
-dlqq_set_rebuild_script|H|S|3
-dlqq_set_chip_erase_script|H|S|3
-dlqq_set_chip_download_script|H|S|3
-dlqq_set_erase_download_script|H|S|3
-dlqq_set_build_erase_download_script|H|S|3
-dlqq_set_rebuild_erase_download_script|H|S|3
-dlqq_set_run_script|H|S|3
-dlqq_set_debug_script|H|S|3
-dlqq_set_build_run_script|H|S|3
-dlqq_set_build_debug_script|H|S|3
-dlqq_set_rebuild_run_script|H|S|3
-dlqq_set_rebuild_debug_script|H|S|3
-
-# Source-masked hot-reload test tool
-dlqq_test_hot_reload|S|S|3
+# Script path setters (write a script path into settings): HIGH, needs approval
+dlqq_set_rebuild_script|H|S|0
+dlqq_set_chip_erase_script|H|S|0
+dlqq_set_chip_download_script|H|S|0
+dlqq_set_erase_download_script|H|S|0
+dlqq_set_build_erase_download_script|H|S|0
+dlqq_set_rebuild_erase_download_script|H|S|0
+dlqq_set_run_script|H|S|0
+dlqq_set_debug_script|H|S|0
+dlqq_set_build_run_script|H|S|0
+dlqq_set_build_debug_script|H|S|0
+dlqq_set_rebuild_run_script|H|S|0
+dlqq_set_rebuild_debug_script|H|S|0

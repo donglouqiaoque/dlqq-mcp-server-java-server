@@ -25,13 +25,16 @@ import javax.swing.table.AbstractTableModel;
 import javax.swing.table.DefaultTableCellRenderer;
 import java.awt.BorderLayout;
 import java.awt.Color;
+import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Font;
 import java.awt.GridLayout;
+import java.awt.font.TextAttribute;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -48,16 +51,21 @@ import java.util.Set;
  */
 public final class ToolManagementTabPanel extends JPanel implements RefreshableTab {
 
-    private static final String[] COLUMNS = {"工具名称", "资源风险", "外设风险", "当前可见程度", "状态"};
+    private static final String[] COLUMNS = {"工具名称", "资源风险", "外设风险", "当前可见程度"};
     private static final int COLUMN_NAME = 0;
     private static final int COLUMN_RESOURCE = 1;
     private static final int COLUMN_PERIPHERAL = 2;
     private static final int COLUMN_VISIBILITY = 3;
-    private static final int COLUMN_STATUS = 4;
     private static final String[] RISK_LABELS = {"无危 (S)", "风险 (R)", "高危 (H)"};
     private static final String[] VISIBILITY_LABELS = {"完全访问", "仅可查看", "已被隐藏"};
     private static final Color SUCCESS_COLOR = new Color(0x4C, 0xAF, 0x50);
     private static final Color ERROR_COLOR = new Color(0xE5, 0x73, 0x73);
+    private static final Color SAFE_COLOR = new Color(0x9A, 0x9A, 0x9A);
+    private static final Color RISK_COLOR = new Color(0xE8, 0xA3, 0x3D);
+    private static final Color HIGH_COLOR = new Color(0xE5, 0x73, 0x73);
+    private static final Color ACCESS_COLOR = new Color(0x7F, 0xC8, 0x7F);
+    private static final Color HIDDEN_COLOR = new Color(0xA5, 0x8B, 0xD6);
+    private static final Color MASKED_COLOR = new Color(0x8A, 0x8A, 0x8A);
     private static final String SOURCE_MASKED_LABEL = "源码屏蔽";
 
     private final JComboBox<SessionChoice> sessionBox = new JComboBox<>();
@@ -117,20 +125,21 @@ public final class ToolManagementTabPanel extends JPanel implements RefreshableT
         table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         table.setToolTipText("双击“资源风险 / 外设风险 / 当前可见程度”单元格修改；修改只写入当前工作区的 tool_policy.txt");
         table.getTableHeader().setReorderingAllowed(false);
-        table.getColumnModel().getColumn(COLUMN_NAME).setPreferredWidth(360);
-        table.getColumnModel().getColumn(COLUMN_RESOURCE).setPreferredWidth(120);
-        table.getColumnModel().getColumn(COLUMN_PERIPHERAL).setPreferredWidth(120);
-        table.getColumnModel().getColumn(COLUMN_VISIBILITY).setPreferredWidth(150);
-        table.getColumnModel().getColumn(COLUMN_STATUS).setPreferredWidth(140);
+        table.getColumnModel().getColumn(COLUMN_NAME).setPreferredWidth(380);
+        table.getColumnModel().getColumn(COLUMN_RESOURCE).setPreferredWidth(130);
+        table.getColumnModel().getColumn(COLUMN_PERIPHERAL).setPreferredWidth(130);
+        table.getColumnModel().getColumn(COLUMN_VISIBILITY).setPreferredWidth(180);
         table.getColumnModel().getColumn(COLUMN_RESOURCE)
                 .setCellEditor(new DefaultCellEditor(new JComboBox<>(RISK_LABELS)));
         table.getColumnModel().getColumn(COLUMN_PERIPHERAL)
                 .setCellEditor(new DefaultCellEditor(new JComboBox<>(RISK_LABELS)));
         table.getColumnModel().getColumn(COLUMN_VISIBILITY)
                 .setCellEditor(new DefaultCellEditor(new JComboBox<>(VISIBILITY_LABELS)));
-        DefaultTableCellRenderer muted = new DefaultTableCellRenderer();
-        muted.setForeground(new Color(0x9A, 0x9A, 0x9A));
-        table.getColumnModel().getColumn(COLUMN_STATUS).setCellRenderer(muted);
+        PolicyCellRenderer riskRenderer = new PolicyCellRenderer(PolicyColumn.RISK);
+        table.getColumnModel().getColumn(COLUMN_RESOURCE).setCellRenderer(riskRenderer);
+        table.getColumnModel().getColumn(COLUMN_PERIPHERAL).setCellRenderer(riskRenderer);
+        table.getColumnModel().getColumn(COLUMN_VISIBILITY)
+                .setCellRenderer(new PolicyCellRenderer(PolicyColumn.VISIBILITY));
         table.getSelectionModel().addListSelectionListener(event -> updateRestoreButton());
         add(new JScrollPane(table), BorderLayout.CENTER);
 
@@ -440,6 +449,72 @@ public final class ToolManagementTabPanel extends JPanel implements RefreshableT
         return Visibility.FULL;
     }
 
+    /** 按风险等级取单元格样式：无危灰色、风险琥珀加粗、高危红色加粗。 */
+    private static CellStyle riskStyle(String text) {
+        if (text.startsWith("高危")) {
+            return new CellStyle(HIGH_COLOR, Font.BOLD, false);
+        }
+        if (text.startsWith("风险")) {
+            return new CellStyle(RISK_COLOR, Font.BOLD, false);
+        }
+        return new CellStyle(SAFE_COLOR, Font.PLAIN, false);
+    }
+
+    /** 按可见程度取单元格样式：完全访问绿色、仅可查看琥珀斜体、已被隐藏紫色斜体、源码屏蔽灰色删除线。 */
+    private static CellStyle visibilityStyle(String text) {
+        if (SOURCE_MASKED_LABEL.equals(text)) {
+            return new CellStyle(MASKED_COLOR, Font.PLAIN, true);
+        }
+        if ("仅可查看".equals(text)) {
+            return new CellStyle(RISK_COLOR, Font.ITALIC, false);
+        }
+        if ("已被隐藏".equals(text)) {
+            return new CellStyle(HIDDEN_COLOR, Font.ITALIC, false);
+        }
+        return new CellStyle(ACCESS_COLOR, Font.PLAIN, false);
+    }
+
+    /** 单元格着色分类：风险列或可见程度列。 */
+    private enum PolicyColumn {
+        RISK,
+        VISIBILITY
+    }
+
+    /** 单元格文本样式：颜色 + 字体形态（粗体/斜体） + 是否加删除线。 */
+    private record CellStyle(Color color, int fontStyle, boolean strikethrough) {
+    }
+
+    /** 按风险等级或可见程度给单元格着色、加粗/斜体/删除线的渲染器。 */
+    private static final class PolicyCellRenderer extends DefaultTableCellRenderer {
+
+        private final PolicyColumn policyColumn;
+
+        private PolicyCellRenderer(PolicyColumn policyColumn) {
+            this.policyColumn = policyColumn;
+        }
+
+        @Override
+        public Component getTableCellRendererComponent(JTable table, Object value, boolean isSelected,
+                                                       boolean hasFocus, int row, int column) {
+            Component component = super.getTableCellRendererComponent(
+                    table, value, isSelected, hasFocus, row, column);
+            String text = value == null ? "" : String.valueOf(value);
+            CellStyle style = policyColumn == PolicyColumn.RISK
+                    ? riskStyle(text) : visibilityStyle(text);
+            Font font = table.getFont().deriveFont(style.fontStyle());
+            if (style.strikethrough()) {
+                Map<TextAttribute, Object> attributes = new HashMap<>(font.getAttributes());
+                attributes.put(TextAttribute.STRIKETHROUGH, TextAttribute.STRIKETHROUGH_ON);
+                font = font.deriveFont(attributes);
+            }
+            component.setFont(font);
+            if (!isSelected) {
+                component.setForeground(style.color());
+            }
+            return component;
+        }
+    }
+
     private record SessionChoice(String sessionId, Path workspace, String label) {
         String key() {
             return sessionId == null ? "w:" + workspace : "s:" + sessionId;
@@ -525,7 +600,6 @@ public final class ToolManagementTabPanel extends JPanel implements RefreshableT
                 case COLUMN_RESOURCE -> riskLabel(data.resourceRisk);
                 case COLUMN_PERIPHERAL -> riskLabel(data.peripheralRisk);
                 case COLUMN_VISIBILITY -> visibilityLabel(data.visibility);
-                case COLUMN_STATUS -> data.sourceMasked ? "源码屏蔽" : "已注册";
                 default -> "";
             };
         }

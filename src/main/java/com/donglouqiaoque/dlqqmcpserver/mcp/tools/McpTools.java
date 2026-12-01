@@ -176,22 +176,6 @@ public class McpTools {
     }
 
     /**
-     * 热加载测试标记：编译期写死在代码里，修改后重新构建即可验证“替换 JAR 是否真的加载了新代码”。
-     */
-    public static final String HOT_RELOAD_TEST_MARK = "hot-reload-test-v4";
-
-    /**
-     * 热加载测试：返回代码中写死的标记字符串。
-     * 该值编译在 class 文件中，替换 JAR 后不重启仍返回旧值；重启后返回新值。
-     *
-     * @return 热加载测试结果
-     */
-    public static String testHotReload() {
-        return "热加载测试标记: " + HOT_RELOAD_TEST_MARK + "\n"
-                + "返回内容已修改（v4），用于观察客户端是否自动更新工具列表。\n";
-    }
-
-    /**
      * 清除运行时数据（cache / data / log），保留 settings 与 workspace_config.json。
      * 权限配置属于关键设置，任何清理工具都不得删除。
      *

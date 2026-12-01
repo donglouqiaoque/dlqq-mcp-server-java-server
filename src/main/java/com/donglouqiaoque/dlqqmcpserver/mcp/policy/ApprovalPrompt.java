@@ -41,8 +41,7 @@ public final class ApprovalPrompt {
             case "dlqq_kill_command" -> "终止 cmd 后台程序确认";
             case "dlqq_kill_powershell" -> "终止 PowerShell 5.1 后台程序确认";
             case "dlqq_kill_pwsh" -> "终止 PowerShell 7 后台程序确认";
-            case "dlqq_mcp_hide_tools" -> "隐藏工具确认";
-            case "dlqq_mcp_show_tools" -> "恢复工具确认";
+            case "dlqq_mcp_set_tool_state" -> "设置工具状态确认";
             case "dlqq_mcp_reset_tools" -> "重置工具列表确认";
             case "dlqq_mcp_run_tools" -> "绕过限制调用工具确认";
             case "dlqq_clear_mcp_data" -> "清除 MCP 数据确认";
@@ -85,8 +84,8 @@ public final class ApprovalPrompt {
             case "dlqq_unzip" -> "将解压到：\n" + value(arguments, "output_dir");
             case "dlqq_kill_command", "dlqq_kill_powershell", "dlqq_kill_pwsh" ->
                     "将强制终止后台程序：" + value(arguments, "id");
-            case "dlqq_mcp_hide_tools", "dlqq_mcp_show_tools" ->
-                    "将调整以下工具对 AI 的可见性：" + value(arguments, "tool_names");
+            case "dlqq_mcp_set_tool_state" ->
+                    "将设置以下工具的资源风险 / 外设风险 / 隐藏状态（含自身）：" + value(arguments, "tool_names");
             case "dlqq_mcp_reset_tools" -> "将恢复所有被隐藏的工具，并清空排除列表。";
             case "dlqq_mcp_run_tools" -> "将绕过可见性限制，直接调用工具：" + value(arguments, "name");
             case "dlqq_clear_mcp_data" -> "将删除整个 .dlqq 数据目录（配置、日志、缓存、脚本全部清除，不可恢复）。";

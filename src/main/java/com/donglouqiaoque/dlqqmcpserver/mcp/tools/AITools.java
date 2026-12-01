@@ -3,6 +3,9 @@ package com.donglouqiaoque.dlqqmcpserver.mcp.tools;
 import com.donglouqiaoque.dlqqmcpserver.mcp.device.BleDevices;
 import com.donglouqiaoque.dlqqmcpserver.mcp.protocol.McpSchema.*;
 import com.donglouqiaoque.dlqqmcpserver.mcp.policy.ToolPolicy;
+import com.donglouqiaoque.dlqqmcpserver.mcp.policy.ToolPolicy.PolicyEntry;
+import com.donglouqiaoque.dlqqmcpserver.mcp.policy.ToolPolicy.Risk;
+import com.donglouqiaoque.dlqqmcpserver.mcp.policy.ToolPolicy.Visibility;
 import com.donglouqiaoque.dlqqmcpserver.mcp.server.McpServer;
 import com.donglouqiaoque.dlqqmcpserver.utils.RuntimeDirs;
 import com.donglouqiaoque.dlqqmcpserver.utils.SessionScope;
@@ -84,11 +87,8 @@ public class AITools {
 
         // ========== 系统信息工具 ==========
         registerGetMcpVersionTool(server);          // dlqq_get_mcp_version
-        // 【源码屏蔽】dlqq_test_hot_reload：仅用于验证热加载，常规使用不需要
-        // registerTestHotReloadTool(server);          // dlqq_test_hot_reload
-        // 【源码屏蔽】暂时屏蔽隐藏工具功能：仅保留 dlqq_mcp_refresh_tools；hide/show/reset/run 不注册
-        // registerMcpHideToolsTool(server);           // dlqq_mcp_hide_tools
-        // registerMcpShowToolsTool(server);           // dlqq_mcp_show_tools
+        // 【源码屏蔽】工具状态设置：只保留 refresh；set_tool_state 源码屏蔽但逻辑已完整实现
+        // registerMcpSetToolStateTool(server);        // dlqq_mcp_set_tool_state
         registerMcpRefreshToolsTool(server);        // dlqq_mcp_refresh_tools
         // registerMcpResetToolsTool(server);          // dlqq_mcp_reset_tools
         // registerMcpRunToolsTool(server);            // dlqq_mcp_run_tools
@@ -123,40 +123,40 @@ public class AITools {
         RunCommandTools.registerTools(server);      // dlqq_run_command
 
         // ========== 项目构建和芯片操作工具 ==========
-        // 已恢复 dlqq_build_project（资源风险 R，无需每次审批）；其余构建/芯片工具仍源码屏蔽。
+        // 全部恢复注册：均为资源风险 R（无需每次审批），只执行已配置的脚本。
         registerBuildProjectTool(server);           // dlqq_build_project
-        // registerRebuildProjectTool(server);         // dlqq_rebuild_project
-        // registerChipEraseTool(server);              // dlqq_chip_erase
-        // registerChipDownloadTool(server);           // dlqq_chip_download
+        registerRebuildProjectTool(server);         // dlqq_rebuild_project
+        registerChipEraseTool(server);              // dlqq_chip_erase
+        registerChipDownloadTool(server);           // dlqq_chip_download
 
         // ========== 组合脚本执行工具 ==========
-        // registerEraseDownloadTool(server);          // dlqq_erase_download
-        // registerBuildEraseDownloadTool(server);   // dlqq_build_erase_download
-        // registerRebuildEraseDownloadTool(server); // dlqq_rebuild_erase_download
+        registerEraseDownloadTool(server);          // dlqq_erase_download
+        registerBuildEraseDownloadTool(server);   // dlqq_build_erase_download
+        registerRebuildEraseDownloadTool(server); // dlqq_rebuild_erase_download
 
         // ========== 运行调试工具 ==========
-        // registerRunProjectTool(server);             // dlqq_run_project
-        // registerDebugProjectTool(server);           // dlqq_debug_project
-        // registerBuildRunProjectTool(server);        // dlqq_build_run_project
-        // registerBuildDebugProjectTool(server);      // dlqq_build_debug_project
-        // registerRebuildRunProjectTool(server);      // dlqq_rebuild_run_project
-        // registerRebuildDebugProjectTool(server);    // dlqq_rebuild_debug_project
+        registerRunProjectTool(server);             // dlqq_run_project
+        registerDebugProjectTool(server);           // dlqq_debug_project
+        registerBuildRunProjectTool(server);        // dlqq_build_run_project
+        registerBuildDebugProjectTool(server);      // dlqq_build_debug_project
+        registerRebuildRunProjectTool(server);      // dlqq_rebuild_run_project
+        registerRebuildDebugProjectTool(server);    // dlqq_rebuild_debug_project
 
         // ========== 脚本路径设置工具 ==========
-        // 已恢复 dlqq_set_build_script（资源高危 H，需要用户审批）；其余脚本路径设置工具仍源码屏蔽。
+        // 全部恢复注册：均为资源高危 H（需要用户审批），只写入 settings 的 script.* 项。
         registerSetBuildScriptTool(server);         // dlqq_set_build_script
-        // registerSetRebuildScriptTool(server);       // dlqq_set_rebuild_script
-        // registerSetChipEraseScriptTool(server);     // dlqq_set_chip_erase_script
-        // registerSetChipDownloadScriptTool(server);  // dlqq_set_chip_download_script
-        // registerSetEraseDownloadScriptTool(server); // dlqq_set_erase_download_script
-        // registerSetBuildEraseDownloadScriptTool(server);  // dlqq_set_build_erase_download_script
-        // registerSetRebuildEraseDownloadScriptTool(server); // dlqq_set_rebuild_erase_download_script
-        // registerSetRunScriptTool(server);           // dlqq_set_run_script
-        // registerSetDebugScriptTool(server);         // dlqq_set_debug_script
-        // registerSetBuildRunScriptTool(server);      // dlqq_set_build_run_script
-        // registerSetBuildDebugScriptTool(server);    // dlqq_set_build_debug_script
-        // registerSetRebuildRunScriptTool(server);    // dlqq_set_rebuild_run_script
-        // registerSetRebuildDebugScriptTool(server);  // dlqq_set_rebuild_debug_script
+        registerSetRebuildScriptTool(server);       // dlqq_set_rebuild_script
+        registerSetChipEraseScriptTool(server);     // dlqq_set_chip_erase_script
+        registerSetChipDownloadScriptTool(server);  // dlqq_set_chip_download_script
+        registerSetEraseDownloadScriptTool(server); // dlqq_set_erase_download_script
+        registerSetBuildEraseDownloadScriptTool(server);  // dlqq_set_build_erase_download_script
+        registerSetRebuildEraseDownloadScriptTool(server); // dlqq_set_rebuild_erase_download_script
+        registerSetRunScriptTool(server);           // dlqq_set_run_script
+        registerSetDebugScriptTool(server);         // dlqq_set_debug_script
+        registerSetBuildRunScriptTool(server);      // dlqq_set_build_run_script
+        registerSetBuildDebugScriptTool(server);    // dlqq_set_build_debug_script
+        registerSetRebuildRunScriptTool(server);    // dlqq_set_rebuild_run_script
+        registerSetRebuildDebugScriptTool(server);  // dlqq_set_rebuild_debug_script
 
 
         // ========== 鼠标工具 ==========
@@ -2146,100 +2146,164 @@ public class AITools {
     }
 
     /**
-     * dlqq_test_hot_reload - 热加载测试：返回代码中写死的标记字符串
+     * dlqq_mcp_set_tool_state - 设置 MCP 工具的资源风险、外设风险与隐藏状态（源码屏蔽工具，逻辑已完整实现）
      */
-    private void registerTestHotReloadTool(McpServer server) {
+    private void registerMcpSetToolStateTool(McpServer server) {
         Map<String, Object> properties = new HashMap<>();
-        ToolInputSchema inputSchema = new ToolInputSchema(properties, Collections.emptyList());
 
-        server.addTool("dlqq_test_hot_reload",
-            "热加载测试：返回代码中写死的标记字符串。替换 JAR 后不重启仍返回旧值，重启后返回新值，用于验证新代码是否已加载",
-            inputSchema,
-            arguments -> {
-                String result = McpTools.testHotReload();
-                return textResult(result);
-            }
-        );
-    }
-
-    /**
-     * dlqq_mcp_hide_tools - 动态隐藏（禁用）指定 MCP 工具，并持久化到 settings.properties
-     */
-    private void registerMcpHideToolsTool(McpServer server) {
-        Map<String, Object> properties = new HashMap<>();
         Map<String, Object> toolNamesProp = new HashMap<>();
         toolNamesProp.put("type", "array");
         toolNamesProp.put("items", Collections.singletonMap("type", "string"));
-        toolNamesProp.put("description", "要隐藏的工具名列表，如 [\"dlqq_capture_screen\",\"dlqq_convert_image\"]；也支持逗号分隔字符串");
+        toolNamesProp.put("description", "要设置状态的工具名列表，如 [\"dlqq_capture_screen\",\"dlqq_read_file\"]；也支持逗号分隔字符串；允许包含 dlqq_mcp_set_tool_state 自身");
         properties.put("tool_names", toolNamesProp);
+
+        Map<String, Object> resourceProp = new HashMap<>();
+        resourceProp.put("type", "string");
+        resourceProp.put("description", "资源风险：S/无危、R/风险、H/高危；不传表示保持当前值");
+        properties.put("resource_risk", resourceProp);
+
+        Map<String, Object> peripheralProp = new HashMap<>();
+        peripheralProp.put("type", "string");
+        peripheralProp.put("description", "外设风险：S/无危、R/风险、H/高危；不传表示保持当前值");
+        properties.put("peripheral_risk", peripheralProp);
+
+        Map<String, Object> visibilityProp = new HashMap<>();
+        visibilityProp.put("type", "string");
+        visibilityProp.put("description", "隐藏状态：full/完全访问、view_only/仅可查看、hidden/已被隐藏、source_masked/源码屏蔽；不传表示保持当前值；源码屏蔽工具的隐藏状态固定，只能改风险");
+        properties.put("visibility", visibilityProp);
+
         ToolInputSchema inputSchema = new ToolInputSchema(properties, Collections.singletonList("tool_names"));
 
-        server.addTool("dlqq_mcp_hide_tools",
-            "动态隐藏（禁用）指定的 MCP 工具：立即对客户端不可见，并写入 .dlqq/settings/settings.properties 的 mcp.tools.excluded，下次启动仍然保持隐藏状态；可用 dlqq_mcp_show_tools 恢复",
+        server.addTool("dlqq_mcp_set_tool_state",
+            "设置指定 MCP 工具的资源风险、外设风险与隐藏状态（设置范围包含自身）：三个状态参数至少提供一个，未提供的一律保持原值；源码屏蔽工具的隐藏状态固定为“源码屏蔽”，只能修改风险等级。修改写入当前工作区的 tool_policy.txt 并即时对客户端生效",
             inputSchema,
             arguments -> {
                 List<String> names = parseToolNames(arguments);
                 if (names.isEmpty()) {
-                    return errorResult("错误：请提供要隐藏的工具名（tool_names）");
+                    return errorResult("错误：请提供要设置状态的工具名（tool_names）");
                 }
-                McpServer.ToolChangeResult result = server.disableTools(names);
-                McpTools.saveExcludedToolNames(server.getDisabledTools());
-                boolean notified = server.notifyToolsListChanged();
+                String resourceText = stringArgument(arguments, "resource_risk");
+                String peripheralText = stringArgument(arguments, "peripheral_risk");
+                String visibilityText = stringArgument(arguments, "visibility");
+                if (resourceText.isEmpty() && peripheralText.isEmpty() && visibilityText.isEmpty()) {
+                    return errorResult("错误：resource_risk / peripheral_risk / visibility 至少提供一个");
+                }
+                Risk resourceRisk = null;
+                if (!resourceText.isEmpty()) {
+                    resourceRisk = riskFromText(resourceText);
+                    if (resourceRisk == null) {
+                        return errorResult("错误：无法识别的资源风险 " + resourceText + "（可用 S/R/H 或 无危/风险/高危）");
+                    }
+                }
+                Risk peripheralRisk = null;
+                if (!peripheralText.isEmpty()) {
+                    peripheralRisk = riskFromText(peripheralText);
+                    if (peripheralRisk == null) {
+                        return errorResult("错误：无法识别的外设风险 " + peripheralText + "（可用 S/R/H 或 无危/风险/高危）");
+                    }
+                }
+                Visibility requestedVisibility = null;
+                if (!visibilityText.isEmpty()) {
+                    requestedVisibility = visibilityFromText(visibilityText);
+                    if (requestedVisibility == null) {
+                        return errorResult("错误：无法识别的隐藏状态 " + visibilityText
+                                + "（可用 full/view_only/hidden/source_masked 或 完全访问/仅可查看/已被隐藏/源码屏蔽）");
+                    }
+                }
+
+                Path workspace = Workspace.getRoot();
+                Map<String, PolicyEntry> defaults = ToolPolicy.defaultPolicy();
+                Map<String, PolicyEntry> overrides =
+                        new LinkedHashMap<>(ToolPolicy.readPolicyOverrides(workspace));
+
+                List<String> changed = new ArrayList<>();
+                List<String> unchanged = new ArrayList<>();
+                List<String> unknown = new ArrayList<>();
+                List<String> notes = new ArrayList<>();
+                List<String> detail = new ArrayList<>();
+                boolean visibilityChanged = false;
+
+                for (String name : names) {
+                    PolicyEntry defaultEntry = defaults.get(name);
+                    if (defaultEntry == null) {
+                        unknown.add(name);
+                        continue;
+                    }
+                    PolicyEntry current = overrides.getOrDefault(name, defaultEntry);
+                    boolean sourceMasked = defaultEntry.visibility() == Visibility.SOURCE_MASKED;
+                    Risk newResource = resourceRisk == null ? current.resourceRisk() : resourceRisk;
+                    Risk newPeripheral = peripheralRisk == null ? current.peripheralRisk() : peripheralRisk;
+                    Visibility newVisibility = requestedVisibility == null
+                            ? current.visibility() : requestedVisibility;
+                    if (sourceMasked) {
+                        // 源码屏蔽状态由代码决定，运行时只能改风险等级
+                        newVisibility = Visibility.SOURCE_MASKED;
+                        if (requestedVisibility != null && requestedVisibility != Visibility.SOURCE_MASKED) {
+                            notes.add(name + "：源码屏蔽工具的隐藏状态固定为「源码屏蔽」，本次只修改风险等级");
+                        }
+                    }
+                    PolicyEntry updated = new PolicyEntry(newResource, newPeripheral, newVisibility);
+                    if (updated.equals(defaultEntry)) {
+                        overrides.remove(name);
+                    } else {
+                        overrides.put(name, updated);
+                    }
+                    if (newVisibility != current.visibility()) {
+                        visibilityChanged = true;
+                    }
+                    if (updated.equals(current)) {
+                        unchanged.add(name);
+                        detail.add(name + "：无变化（" + policyText(updated) + "）");
+                    } else {
+                        changed.add(name);
+                        detail.add(name + "：" + policyText(current) + " → " + policyText(updated));
+                    }
+                    // 隐藏状态与运行时移除列表保持一致，保证「已被隐藏」可生效也可恢复
+                    if (!sourceMasked) {
+                        if (newVisibility == Visibility.HIDDEN) {
+                            server.disableTools(Collections.singletonList(name));
+                        } else {
+                            server.enableTools(Collections.singletonList(name));
+                        }
+                    }
+                }
+
+                if (!changed.isEmpty()) {
+                    try {
+                        ToolPolicy.writePolicyOverrides(workspace, overrides);
+                    } catch (IOException e) {
+                        return errorResult("保存工具策略失败：" + e.getMessage());
+                    }
+                    McpTools.saveExcludedToolNames(server.getDisabledTools());
+                }
+                boolean notified = visibilityChanged && server.notifyToolsListChanged();
 
                 StringBuilder sb = new StringBuilder();
-                sb.append("动态隐藏工具结果\n");
+                sb.append("工具状态设置结果\n");
                 sb.append("===================\n\n");
-                sb.append("本次隐藏: ").append(result.applied.isEmpty() ? "（无）" : String.join(", ", result.applied)).append("\n");
-                if (!result.unknown.isEmpty()) {
-                    sb.append("不存在的工具: ").append(String.join(", ", result.unknown)).append("\n");
+                sb.append("工作区: ").append(workspace).append("\n");
+                sb.append("工具策略文件: ").append(ToolPolicy.policyFileFor(workspace)).append("\n");
+                sb.append("本次修改: ").append(changed.isEmpty() ? "（无）" : String.join(", ", changed)).append("\n");
+                if (!unchanged.isEmpty()) {
+                    sb.append("无变化: ").append(String.join(", ", unchanged)).append("\n");
                 }
-                if (!result.protectedNames.isEmpty()) {
-                    sb.append("受保护不可隐藏: ").append(String.join(", ", result.protectedNames)).append("\n");
+                if (!unknown.isEmpty()) {
+                    sb.append("不存在（不在工具策略表中）: ").append(String.join(", ", unknown)).append("\n");
                 }
-                sb.append("当前启用工具: ").append(result.enabledCount).append(" 个\n");
-                sb.append("当前已隐藏工具: ").append(result.disabledCount).append(" 个");
-                if (result.disabledCount > 0) {
-                    sb.append("（").append(String.join(", ", server.getDisabledTools())).append("）");
+                if (!notes.isEmpty()) {
+                    sb.append("\n说明:\n");
+                    for (String note : notes) {
+                        sb.append("  - ").append(note).append("\n");
+                    }
                 }
-                sb.append("\n");
-                sb.append("已持久化到 settings.properties: ").append(McpTools.EXCLUDED_TOOLS_KEY).append("\n");
-                sb.append("客户端刷新通知: ").append(notified ? "已发送" : "未发送（无 SSE 连接，客户端下次重连后生效）");
-                return textResult(sb.toString());
-            }
-        );
-    }
-
-    /**
-     * dlqq_mcp_show_tools - 恢复（显示）指定被隐藏的 MCP 工具，并持久化
-     */
-    private void registerMcpShowToolsTool(McpServer server) {
-        Map<String, Object> properties = new HashMap<>();
-        Map<String, Object> toolNamesProp = new HashMap<>();
-        toolNamesProp.put("type", "array");
-        toolNamesProp.put("items", Collections.singletonMap("type", "string"));
-        toolNamesProp.put("description", "要恢复显示的工具名列表；也支持逗号分隔字符串");
-        properties.put("tool_names", toolNamesProp);
-        ToolInputSchema inputSchema = new ToolInputSchema(properties, Collections.singletonList("tool_names"));
-
-        server.addTool("dlqq_mcp_show_tools",
-            "恢复（显示）指定被隐藏的 MCP 工具：从 mcp.tools.excluded 中移除并立即生效，下次启动仍然保持显示",
-            inputSchema,
-            arguments -> {
-                List<String> names = parseToolNames(arguments);
-                if (names.isEmpty()) {
-                    return errorResult("错误：请提供要恢复显示的工具名（tool_names）");
+                sb.append("\n明细:\n");
+                for (String line : detail) {
+                    sb.append("  ").append(line).append("\n");
                 }
-                List<String> restored = server.enableTools(names);
-                McpTools.saveExcludedToolNames(server.getDisabledTools());
-                boolean notified = server.notifyToolsListChanged();
-                StringBuilder sb = new StringBuilder();
-                sb.append("动态显示工具结果\n");
-                sb.append("===================\n\n");
-                sb.append("本次恢复: ").append(restored.isEmpty() ? "（无，工具本就未隐藏）" : String.join(", ", restored)).append("\n");
-                sb.append("当前启用工具: ").append(server.getEnabledToolCount()).append(" 个\n");
-                sb.append("当前已隐藏工具: ").append(server.getDisabledTools().size()).append(" 个\n");
-                sb.append("已持久化到 settings.properties: ").append(McpTools.EXCLUDED_TOOLS_KEY).append("\n");
-                sb.append("客户端刷新通知: ").append(notified ? "已发送" : "未发送（无 SSE 连接）");
+                sb.append("\n当前启用工具: ").append(server.getEnabledToolCount()).append(" 个\n");
+                sb.append("当前已隐藏（运行时移除）: ").append(server.getDisabledTools().size()).append(" 个\n");
+                sb.append("客户端刷新通知: ").append(notified ? "已发送"
+                        : "未发送（无可见程度变化，或无 SSE 连接）");
                 return textResult(sb.toString());
             }
         );
@@ -2309,7 +2373,7 @@ public class AITools {
         ToolInputSchema inputSchema = new ToolInputSchema(properties, Collections.singletonList("name"));
 
         server.addTool("dlqq_mcp_run_tools",
-            "按名称直接调用任意已注册的 MCP 工具：不受“已移除（dlqq_mcp_remove_tools）/客户端未加载”限制，可用于调用被移除或客户端看不到的工具；只登记了名称但服务端未注册的工具无法调用",
+            "按名称直接调用任意已注册的 MCP 工具：不受“已隐藏（dlqq_mcp_set_tool_state 设为「已被隐藏」）/客户端未加载”限制，可用于调用被隐藏或客户端看不到的工具；只登记了名称但服务端未注册的工具无法调用",
             inputSchema,
             arguments -> {
                 Object nameValue = arguments == null ? null : arguments.get("name");
@@ -2643,6 +2707,67 @@ public class AITools {
             }
         }
         return names;
+    }
+
+    /** 读取字符串参数（去首尾空白，缺失返回空串）。 */
+    private static String stringArgument(Map<String, Object> arguments, String key) {
+        Object raw = arguments == null ? null : arguments.get(key);
+        return raw == null ? "" : String.valueOf(raw).trim();
+    }
+
+    /** 解析风险等级：S/无危、R/风险、H/高危；无法识别返回 null。 */
+    private static Risk riskFromText(String text) {
+        String value = text == null ? "" : text.trim();
+        if (value.isEmpty()) {
+            return null;
+        }
+        return switch (value.toUpperCase(Locale.ROOT)) {
+            case "S", "SAFE", "无危", "安全" -> Risk.SAFE;
+            case "R", "RISK", "风险" -> Risk.RISK;
+            case "H", "HIGH", "高危" -> Risk.HIGH;
+            default -> null;
+        };
+    }
+
+    /** 解析隐藏状态：0/full、1/hidden、2/view_only、3/source_masked（含中文取值）；无法识别返回 null。 */
+    private static Visibility visibilityFromText(String text) {
+        String value = text == null ? "" : text.trim();
+        if (value.isEmpty()) {
+            return null;
+        }
+        return switch (value.toLowerCase(Locale.ROOT)) {
+            case "0", "full", "full_access", "full access", "完全访问" -> Visibility.FULL;
+            case "1", "hidden", "已被隐藏", "隐藏" -> Visibility.HIDDEN;
+            case "2", "view_only", "viewonly", "view only", "仅可查看" -> Visibility.VIEW_ONLY;
+            case "3", "source_masked", "sourcemasked", "source masked", "源码屏蔽" -> Visibility.SOURCE_MASKED;
+            default -> null;
+        };
+    }
+
+    /** 风险等级中文名。 */
+    private static String riskText(Risk risk) {
+        if (risk == Risk.HIGH) {
+            return "高危";
+        }
+        return risk == Risk.RISK ? "风险" : "无危";
+    }
+
+    /** 隐藏状态中文名。 */
+    private static String visibilityText(Visibility visibility) {
+        if (visibility == Visibility.SOURCE_MASKED) {
+            return "源码屏蔽";
+        }
+        if (visibility == Visibility.VIEW_ONLY) {
+            return "仅可查看";
+        }
+        return visibility == Visibility.HIDDEN ? "已被隐藏" : "完全访问";
+    }
+
+    /** 工具策略的单行描述：资源风险 / 外设风险 / 隐藏状态。 */
+    private static String policyText(PolicyEntry entry) {
+        return "资源" + riskText(entry.resourceRisk())
+                + " / 外设" + riskText(entry.peripheralRisk())
+                + " / " + visibilityText(entry.visibility());
     }
 
     /**

@@ -24,7 +24,7 @@
 
 ## 工具列表
 
-本MCP服务器当前注册 **118** 个工具（运行时可调用），另有 29 个源码屏蔽、2 个规划中的工具定义，合计 149 条；完整风险等级与隐藏状态见[工具风险等级与隐藏状态](#工具风险等级与隐藏状态)。
+本MCP服务器当前注册 **144** 个工具（运行时可调用），另有 4 个源码屏蔽的工具定义，合计 148 条；完整风险等级与隐藏状态见[工具风险等级与隐藏状态](#工具风险等级与隐藏状态)。
 > 说明：分组标题中的序号为历史遗留编号，实际工具数以各分组表格为准。
 
 产物 JAR 名为 **`dlqq_mcp_server.jar`**。
@@ -176,7 +176,6 @@ BLE 的 UI 已用 **Java Swing** 重写并并入控制台窗口；Python 仅保�
 | 工具名称 | 描述 |
 |---------|------|
 | `dlqq_get_mcp_version` | 获取MCP服务器版本信息、**真实构建时间（编译进代码）**、JAR 信息与运行时信息 |
-| `dlqq_test_hot_reload` | 热加载测试：返回代码中写死的标记字符串，验证替换 JAR 后是否真的加载了新代码 |
 | `dlqq_mcp_remove_tools` | 动态移除（禁用）指定工具，立即隐藏并持久化到 `mcp.tools.excluded`，下次启动仍保持移除 |
 | `dlqq_mcp_refresh_tools` | 仅发送 `notifications/tools/list_changed`，让客户端重新拉取工具列表（不改工具集） |
 | `dlqq_mcp_reset_tools` | 恢复所有被移除的工具、清空 `mcp.tools.excluded`，并发送刷新通知 |
@@ -415,6 +414,7 @@ WiFi 面板已并入控制台窗口；WiFi 工具（Java 原生实现）按系�
 
 **说明**：
 - **不使用任何内置默认脚本**：所有脚本路径默认为空，未配置时工具会直接返回错误“未配置「xxx」脚本路径，需要先配置工具路径”，并给出对应的 `dlqq_set_*_script` 工具名
+- 执行类工具统一为**资源风险**（配置好脚本后可直接执行，不需要每次审批）；设置类工具统一为**资源高危**（每次设置脚本路径都需要用户审批）
 - 执行类工具（`dlqq_build_project`、`dlqq_rebuild_project`、`dlqq_chip_erase`、`dlqq_chip_download`、`dlqq_erase_download`、`dlqq_build_erase_download`、`dlqq_rebuild_erase_download`、`dlqq_run_project`、`dlqq_debug_project`、`dlqq_build_run_project` 等）都遵循此规则
 - 首次使用前先调用对应的 `dlqq_set_*_script`；`script.*` 等受保护属性不允许通过 `dlqq_set_mcp_properties` 写入（会直接拒绝）
 - 脚本配置保存在 `<工作区>/.dlqq/settings/settings.properties` 文件中
@@ -2132,43 +2132,30 @@ curl -X POST http://localhost:49129/mcp -H "Content-Type: application/json" \
 
 > 判断热加载：两者一致说明进程运行的正是磁盘上的 jar；代码内时间更旧则说明 jar 已被替换但未重启，新代码未生效。
 
-#### dlqq_test_hot_reload（热加载测试）
+#### dlqq_mcp_set_tool_state / dlqq_mcp_refresh_tools / dlqq_mcp_reset_tools / dlqq_mcp_run_tools（动态工具管理）
 
-返回 `McpTools.HOT_RELOAD_TEST_MARK` 这个编译期写死的字符串（当前值 `hot-reload-test-v4`）。
-
-**用途**：修改该字符串 → 重新构建 → 覆盖部署目录的 jar；**不重启**再调用仍返回旧值，**重启后**返回新值，可直观验证“是否真的加载了新代码”。
-
-**参数**：无
-
-**示例**：
-```json
-{}
-```
-
-**返回**：`热加载测试标记: hot-reload-test-v4` 及说明文字
-
-#### dlqq_mcp_remove_tools / dlqq_mcp_refresh_tools / dlqq_mcp_reset_tools / dlqq_mcp_run_tools（动态工具管理）
-
-这三个工具用于**运行时动态修改工具列表**，不需要重启服务端。
+这些工具用于**运行时动态修改工具状态与工具列表**，不需要重启服务端。
 
 | 工具 | 作用 | 参数 |
 |------|------|------|
-| `dlqq_mcp_remove_tools` | 移除（禁用）指定工具：`tools/list` 不再返回、`tools/call` 直接报“工具已被移除”；同时写入 `settings.properties` 的 `mcp.tools.excluded` | `tool_names`：数组（如 `["dlqq_capture_screen"]`）或逗号分隔字符串 |
+| `dlqq_mcp_set_tool_state` | 设置指定工具的资源风险、外设风险与隐藏状态（**设置范围包含自身**）；写入当前工作区的 `tool_policy.txt` 并即时生效 | `tool_names`：数组或逗号分隔字符串；`resource_risk` / `peripheral_risk`：`S`/`R`/`H`（或无危/风险/高危）；`visibility`：`full` / `view_only` / `hidden` / `source_masked`（或完全访问/仅可查看/已被隐藏/源码屏蔽）。三者至少提供一个，未提供的保持原值 |
 | `dlqq_mcp_refresh_tools` | 仅推送 `notifications/tools/list_changed`，客户端重新拉取列表 | 无 |
 | `dlqq_mcp_reset_tools` | 恢复全部被移除工具、清空 `mcp.tools.excluded`，并推送刷新通知 | 无 |
 | `dlqq_mcp_run_tools` | 按名称直接调用任意已注册工具，**绕过“已移除/客户端未加载”限制**；服务端未注册的工具无法调用 | `name`：工具名；`arguments`：参数对象（可选） |
 
-**持久化**：被移除的工具记录在 `<工作区>/.dlqq/settings/settings.properties` 的 `mcp.tools.excluded`（逗号分隔），服务端下次启动时会自动应用，保持“已移除”状态。
+**隐藏状态与运行时移除联动**：`dlqq_mcp_set_tool_state` 把某工具设为「已被隐藏」时同步加入运行时移除列表并写入 `mcp.tools.excluded`；改回「完全访问 / 仅可查看」时自动移出，因此隐藏状态可随时恢复。
+
+**源码屏蔽工具**：`dlqq_mcp_set_tool_state` 自身就是源码屏蔽工具（默认不注册，但代码逻辑已完整实现）；源码屏蔽工具的隐藏状态由代码决定，调用本工具时会被强制保持「源码屏蔽」，只允许修改资源/外设风险。
+
+**持久化**：工具风险与隐藏状态记录在 `<工作区>/.dlqq/settings/<工作区hash>/tool_policy.txt`；运行时移除列表记录在 `settings.properties` 的 `mcp.tools.excluded`（逗号分隔），服务端下次启动时会自动应用。
 
 **连接时的通知策略**：服务端**不会**在客户端刚连接时立即推送 `notifications/tools/list_changed`。只有在收到 `initialize` / `notifications/initialized` 后，客户端在延时内（默认 **10 秒**，可用 JVM 参数 `-Dmcp.listChanged.delay.ms=5000` 调整）仍未请求 `tools/list`，才兜底推送一次；客户端期间发来任意消息都会取消推送，收到 `tools/list` 后不再推送。正常客户端（会主动拉取工具列表）不会收到该通知。
 
-**保护规则**：`dlqq_mcp_remove_tools` / `dlqq_mcp_refresh_tools` / `dlqq_mcp_reset_tools` / `dlqq_mcp_run_tools` 四个管理工具不允许被移除，避免无法恢复。
+**保护规则**：`dlqq_mcp_set_tool_state` / `dlqq_mcp_refresh_tools` / `dlqq_mcp_reset_tools` / `dlqq_mcp_run_tools` 四个管理工具不允许被移除，避免无法恢复。
 
 **直接调用被移除的工具**：`dlqq_mcp_run_tools` 按名称直接执行服务端已注册的处理器，忽略“已移除/客户端未加载”状态；服务端未注册的工具无法调用，也不能调用自身。
 
-**刷新通道**：HTTP 模式下需要客户端已打开 SSE 长连接（`GET /mcp`，`Accept: text/event-stream`）才能立即刷新；没有 SSE 连接时移除仍然生效并持久化，客户端下次重连后生效。stdio 模式直接写 stdout。
-
-**实测**：移除 2 个工具后 `tools/list` 从 164 降到 162、SSE 客户端收到 `notifications/tools/list_changed`；重启服务端后仍为 162（日志：`被移除工具（持久化）: 1 个`）；`reset` 后恢复 164 并清空配置；被移除的工具仍可通过 `dlqq_mcp_run_tools` 直接调用（绕过移除限制）。
+**刷新通道**：HTTP 模式下需要客户端已打开 SSE 长连接（`GET /mcp`，`Accept: text/event-stream`）才能立即刷新；没有 SSE 连接时修改仍然生效并持久化，客户端下次重连后生效。stdio 模式直接写 stdout。
 
 #### dlqq_workspace_set / dlqq_workspace_get / dlqq_workspace_reset / dlqq_workspace_permission_set（工作区目录与修改权限）
 
@@ -2921,7 +2908,9 @@ settings.json
   **配置**选项卡按会话或工作区选择（活跃会话 + `workspace_config.json` 中登记过但当前无活跃会话的工作区；同一工作区的多个会话共用一份 `settings.properties`），以表格展示全部配置属性、当前值与默认值；
   双击「当前值」单元格即可保存修改，选中行后可点「恢复默认」恢复该属性的默认值；「恢复默认」右侧的「恢复全部」始终可用，可将当前工作区所有配置属性恢复默认值（执行前会确认）；
   切换会话或工作区会自动重新读取对应工作区的配置文件；
-  **工具管理**选项卡同样按会话或工作区选择，展示**全部工具（含源码屏蔽工具）**的资源风险、外设风险与当前可见程度；
+  **工具管理**选项卡同样按会话或工作区选择，以四列（工具名称 / 资源风险 / 外设风险 / 当前可见程度）展示**全部工具（含源码屏蔽工具）**；
+  风险与可见程度用颜色和字体区分程度：资源/外设风险「无危」灰色、「风险」琥珀色加粗、「高危」红色加粗；
+  可见程度「完全访问」绿色、「仅可查看」琥珀色斜体、「已被隐藏」紫色斜体、「源码屏蔽」灰色删除线；
   默认值来自 `resources/tool_policy.txt`，修改只写入该工作区 settings 目录下的 `tool_policy.txt`（与 `settings.properties` 同级），可修改风险等级和已注册工具的可见程度（完全访问 / 仅可查看 / 已被隐藏）；
   源码屏蔽工具的可见程度固定显示为“源码屏蔽”，只能修改风险等级；「恢复默认」右侧的「恢复全部」始终可用，可清除当前工作区全部工具策略覆盖、恢复内置默认值（执行前会确认）；
   隐藏/恢复工具后会向客户端推送工具列表变更通知；
@@ -3011,8 +3000,7 @@ DSH 官方 `@deepseek-ai/dsh-mcp-client` 不发送 `_meta`，所有对话共享�
 | 工具 | 作用 |
 |------|------|
 | `dlqq_get_mcp_version` | 显示 `构建时间（代码内，真实值）`（编译进 class 的常量）和 `JAR清单构建时间（磁盘）`（磁盘 JAR 清单），用于判断新 JAR 是否已加载 |
-| `dlqq_test_hot_reload` | 返回代码中写死的标记字符串（当前 `hot-reload-test-v4`），改标记后重新构建即可验证代码是否更新 |
-| `dlqq_mcp_remove_tools` / `dlqq_mcp_refresh_tools` / `dlqq_mcp_reset_tools` / `dlqq_mcp_run_tools` | 运行时不重启服务端地移除/刷新/恢复工具列表，或按名称直接调用任意已注册工具（见“动态工具管理”） |
+| `dlqq_mcp_set_tool_state` / `dlqq_mcp_refresh_tools` / `dlqq_mcp_reset_tools` / `dlqq_mcp_run_tools` | 运行时不重启服务端地修改工具风险/隐藏状态、刷新/恢复工具列表，或按名称直接调用任意已注册工具（见“动态工具管理”） |
 
 ### 标准更新流程（换 JAR 必须重启）
 
@@ -3293,7 +3281,7 @@ DSH 官方 `@deepseek-ai/dsh-mcp-client` 不发送 `_meta`，所有对话共享�
 | dlqq_calculator_programmer | 无危 | 无危 | 完全访问 |
 | dlqq_calculator_function | 无危 | 无危 | 完全访问 |
 
-#### 4.15 MCP 管理与自省（14）
+#### 4.15 MCP 管理与自省（13）
 
 | 工具名称 | 资源风险 | 外设风险 | 默认隐藏状态 |
 |---|---|---|---|
@@ -3301,15 +3289,13 @@ DSH 官方 `@deepseek-ai/dsh-mcp-client` 不发送 `_meta`，所有对话共享�
 | dlqq_get_mcp_properties | 无危 | 无危 | 完全访问 |
 | dlqq_set_mcp_properties | 高危（必须同时提供 key+value；保护属性直接拒绝） | 无危 | 完全访问 |
 | dlqq_reset_mcp_properties | 高危（支持 key/keys/全部；自动过滤保护属性，任一失败则整体失败） | 无危 | 完全访问 |
-| dlqq_mcp_hide_tools | 高危 | 无危 | 源码屏蔽 |
-| dlqq_mcp_show_tools | 高危 | 无危 | 源码屏蔽 |
+| dlqq_mcp_set_tool_state | 高危 | 无危 | 源码屏蔽 |
 | dlqq_mcp_refresh_tools | 无危 | 无危 | 完全访问 |
 | dlqq_mcp_reset_tools | 高危 | 无危 | 源码屏蔽 |
 | dlqq_mcp_run_tools | 高危 | 无危 | 源码屏蔽 |
 | dlqq_clear_mcp_cache | 风险 | 无危 | 完全访问 |
 | dlqq_clear_mcp_data | 高危 | 无危 | 完全访问 |
 | dlqq_clear_mcp_log | 风险 | 无危 | 完全访问 |
-| dlqq_test_hot_reload | 无危 | 无危 | 源码屏蔽 |
 | dlqq_get_tool_list | 无危 | 无危 | 完全访问 |
 | dlqq_get_tools_env | 无危 | 无危 | 完全访问 |
 
@@ -3328,36 +3314,36 @@ DSH 官方 `@deepseek-ai/dsh-mcp-client` 不发送 `_meta`，所有对话共享�
 | 工具名称 | 资源风险 | 外设风险 | 默认隐藏状态 |
 |---|---|---|---|
 | dlqq_build_project | 风险 | 无危 | 完全访问 |
-| dlqq_rebuild_project | 高危 | 无危 | 源码屏蔽 |
-| dlqq_run_project | 高危 | 无危 | 源码屏蔽 |
-| dlqq_debug_project | 高危 | 无危 | 源码屏蔽 |
-| dlqq_chip_erase | 高危 | 无危 | 源码屏蔽 |
-| dlqq_chip_download | 高危 | 无危 | 源码屏蔽 |
-| dlqq_erase_download | 高危 | 无危 | 源码屏蔽 |
-| dlqq_build_run_project | 高危 | 无危 | 源码屏蔽 |
-| dlqq_build_debug_project | 高危 | 无危 | 源码屏蔽 |
-| dlqq_build_erase_download | 高危 | 无危 | 源码屏蔽 |
-| dlqq_rebuild_run_project | 高危 | 无危 | 源码屏蔽 |
-| dlqq_rebuild_debug_project | 高危 | 无危 | 源码屏蔽 |
-| dlqq_rebuild_erase_download | 高危 | 无危 | 源码屏蔽 |
+| dlqq_rebuild_project | 风险 | 无危 | 完全访问 |
+| dlqq_run_project | 风险 | 无危 | 完全访问 |
+| dlqq_debug_project | 风险 | 无危 | 完全访问 |
+| dlqq_chip_erase | 风险 | 无危 | 完全访问 |
+| dlqq_chip_download | 风险 | 无危 | 完全访问 |
+| dlqq_erase_download | 风险 | 无危 | 完全访问 |
+| dlqq_build_run_project | 风险 | 无危 | 完全访问 |
+| dlqq_build_debug_project | 风险 | 无危 | 完全访问 |
+| dlqq_build_erase_download | 风险 | 无危 | 完全访问 |
+| dlqq_rebuild_run_project | 风险 | 无危 | 完全访问 |
+| dlqq_rebuild_debug_project | 风险 | 无危 | 完全访问 |
+| dlqq_rebuild_erase_download | 风险 | 无危 | 完全访问 |
 
 #### 4.18 项目脚本（路径设置，13）
 
 | 工具名称 | 资源风险 | 外设风险 | 默认隐藏状态 |
 |---|---|---|---|
 | dlqq_set_build_script | 高危 | 无危 | 完全访问 |
-| dlqq_set_rebuild_script | 风险 | 无危 | 源码屏蔽 |
-| dlqq_set_run_script | 风险 | 无危 | 源码屏蔽 |
-| dlqq_set_debug_script | 风险 | 无危 | 源码屏蔽 |
-| dlqq_set_chip_erase_script | 风险 | 无危 | 源码屏蔽 |
-| dlqq_set_chip_download_script | 风险 | 无危 | 源码屏蔽 |
-| dlqq_set_erase_download_script | 风险 | 无危 | 源码屏蔽 |
-| dlqq_set_build_run_script | 风险 | 无危 | 源码屏蔽 |
-| dlqq_set_build_debug_script | 风险 | 无危 | 源码屏蔽 |
-| dlqq_set_build_erase_download_script | 风险 | 无危 | 源码屏蔽 |
-| dlqq_set_rebuild_run_script | 风险 | 无危 | 源码屏蔽 |
-| dlqq_set_rebuild_debug_script | 风险 | 无危 | 源码屏蔽 |
-| dlqq_set_rebuild_erase_download_script | 风险 | 无危 | 源码屏蔽 |
+| dlqq_set_rebuild_script | 高危 | 无危 | 完全访问 |
+| dlqq_set_run_script | 高危 | 无危 | 完全访问 |
+| dlqq_set_debug_script | 高危 | 无危 | 完全访问 |
+| dlqq_set_chip_erase_script | 高危 | 无危 | 完全访问 |
+| dlqq_set_chip_download_script | 高危 | 无危 | 完全访问 |
+| dlqq_set_erase_download_script | 高危 | 无危 | 完全访问 |
+| dlqq_set_build_run_script | 高危 | 无危 | 完全访问 |
+| dlqq_set_build_debug_script | 高危 | 无危 | 完全访问 |
+| dlqq_set_build_erase_download_script | 高危 | 无危 | 完全访问 |
+| dlqq_set_rebuild_run_script | 高危 | 无危 | 完全访问 |
+| dlqq_set_rebuild_debug_script | 高危 | 无危 | 完全访问 |
+| dlqq_set_rebuild_erase_download_script | 高危 | 无危 | 完全访问 |
 
 ## 许可证
 

@@ -251,7 +251,9 @@ https://www.donglouqiaoque.com」并可点击打开默认浏览器**，右侧为
 内以设备列表 + 面板展示与管理（UART 按 COM、USB 按 `VID:PID:bus:address`、BLE 按 MAC、WiFi 按网卡/SSID）。
 `配置` 选项卡按会话或工作区选择（活跃会话 + `workspace_config.json` 中登记过但当前无活跃会话的工作区；同一工作区的会话共用一份 `settings.properties`），表格展示全部配置属性、当前值与默认值；
 双击「当前值」单元格保存，选中行后可「恢复默认」；「恢复默认」右侧的「恢复全部」始终可用，可将当前工作区所有配置属性恢复默认值（执行前会确认）；切换会话或工作区会重新读取对应工作区的配置文件。
-`工具管理` 选项卡同样按会话或工作区选择，展示全部工具（含源码屏蔽工具）的资源风险、外设风险与当前可见程度；
+`工具管理` 选项卡同样按会话或工作区选择，以四列（工具名称 / 资源风险 / 外设风险 / 当前可见程度）展示全部工具（含源码屏蔽工具）；
+风险与可见程度用颜色和字体区分程度：资源/外设风险「无危」灰色、「风险」琥珀色加粗、「高危」红色加粗；
+可见程度「完全访问」绿色、「仅可查看」琥珀色斜体、「已被隐藏」紫色斜体、「源码屏蔽」灰色删除线；
 默认值来自 `resources/tool_policy.txt`，修改写入该工作区 settings 目录下的 `tool_policy.txt`（与 `settings.properties` 同级），
 可修改风险等级和已注册工具的可见程度（完全访问 / 仅可查看 / 已被隐藏）；源码屏蔽工具可见程度固定为“源码屏蔽”，只能改风险等级；
 「恢复默认」右侧的「恢复全部」始终可用，可清除当前工作区全部工具策略覆盖、恢复内置默认值（执行前会确认）；
@@ -273,12 +275,12 @@ bleak 为 MIT 协议随包分发，不再提供安装/更新 BLE 依赖或重建
 
 ## 六、工具速查
 
-共 **120** 个工具，实现见 `mcp/tools/`，逐个参数说明见 [README.md](README.md)。
+共 **144** 个工具，实现见 `mcp/tools/`，逐个参数说明见 [README.md](README.md)。
 联网工具 2 个：`dlqq_deepseek_web_search` / `dlqq_deepseek_web_fetch`，走 DeepSeek Web Tools API（`web.*` 配置按工作区保存，只存 Key 的环境变量名）。
-项目构建/芯片/运行/调试类 13 个工具中已恢复 `dlqq_build_project`（资源风险，无需每次审批），其余 12 个仍源码屏蔽；
-脚本路径设置 13 个工具中已恢复 `dlqq_set_build_script`（资源高危，需要审批），其余 12 个仍源码屏蔽；
-工具管理 5 个工具中仅保留 `dlqq_mcp_refresh_tools`，`hide/show/reset/run` 暂时源码屏蔽；
-`dlqq_test_hot_reload` 同样屏蔽；后台程序管理工具按新命名（`dlqq_kill_command` 等）。
+项目构建/芯片/运行/调试类 13 个工具已全部恢复注册，统一为**资源风险**（配置好脚本后直接执行，无需每次审批）；
+脚本路径设置 13 个工具已全部恢复注册，统一为**资源高危**（每次设置脚本路径都需要用户审批）；
+工具管理 5 个工具中仅保留 `dlqq_mcp_refresh_tools`；`dlqq_mcp_set_tool_state`（可设置工具资源/外设风险与隐藏状态，含自身）源码屏蔽但逻辑已完整实现，`reset/run` 源码屏蔽；
+后台程序管理工具按新命名（`dlqq_kill_command` 等）。
 
 | 分组 | 数量 | 说明 |
 |------|------|------|
@@ -295,16 +297,16 @@ bleak 为 MIT 协议随包分发，不再提供安装/更新 BLE 依赖或重建
 | 图片 / Office | 3 | 图片转换、Office 读取与转换 |
 | 时间 / 计算器 | 4 | 时间 1 + 计算器 3 |
 | 命令执行与后台程序 | 18 | 命令 3 + cmd/powershell/pwsh 各 5 个后台管理（`dlqq_kill_*` 等新命名） |
-| MCP 数据/属性 | 13 | 版本/属性读写、工作区、清理数据/缓存/日志；工具管理仅保留 `dlqq_mcp_refresh_tools`（hide/show/reset/run 已源码屏蔽） |
-| 项目构建 / 脚本设置 | 2 | `dlqq_build_project`（资源风险 R，配置后直接执行）；`dlqq_set_build_script`（资源高危 H，设置脚本需审批） |
+| MCP 数据/属性 | 13 | 版本/属性读写、工作区、清理数据/缓存/日志；工具管理仅保留 `dlqq_mcp_refresh_tools`（`set_tool_state`/reset/run 源码屏蔽） |
+| 项目构建 / 脚本设置 | 26 | 执行类 13 个（`dlqq_build_project` 等，资源风险 R，配置后直接执行）+ 设置类 13 个（`dlqq_set_*_script`，资源高危 H，设置脚本需审批） |
 | 工具列表 / 环境 | 2 | `dlqq_get_tool_list`、`dlqq_get_tools_env` |
 
-**动态工具管理（暂时只保留刷新）**：`dlqq_mcp_refresh_tools` 保持完全访问，仅推送 `notifications/tools/list_changed`；`dlqq_mcp_hide_tools`、`dlqq_mcp_show_tools`、`dlqq_mcp_reset_tools`、`dlqq_mcp_run_tools` **源码屏蔽**。`mcp.tools.excluded` 配置仍存在，但当前没有工具可修改它；HTTP 模式下刷新需要客户端已打开 SSE 长连接。
+**动态工具管理**：`dlqq_mcp_refresh_tools` 保持完全访问，仅推送 `notifications/tools/list_changed`；`dlqq_mcp_set_tool_state`（设置工具资源风险/外设风险/隐藏状态，含自身）**源码屏蔽但逻辑已完整实现**，`dlqq_mcp_reset_tools`、`dlqq_mcp_run_tools` 亦源码屏蔽。`mcp.tools.excluded` 配置仍存在，但当前没有已注册工具可修改它；HTTP 模式下刷新需要客户端已打开 SSE 长连接。
 
 **工作区**：`dlqq_workspace_set` / `dlqq_workspace_get` / `dlqq_workspace_reset` / `dlqq_workspace_permission_set` / `dlqq_get_cwd_path`；启动参数 `--workspace <dir>`。默认工作区 = 进程 CWD，CWD 不可用或需要回退时使用 `<jar 同级>/default_workspace`（CWD 不承担回退职责）。**工作区路径不持久化**。权限分两套配置：`permission.resource.level`（资源权限，新工作区默认 chat）与 `permission.operation.level`（操作权限，默认 chat）；其它配置（`script.*`、`response.max.size`、`mcp.tools.excluded` 等）持久化在 `<jar 同级>/.dlqq/settings/<工作区hash>/settings.properties`，切换工作区自动重载。所有工具的相对路径、脚本执行目录、AI 规则基准都基于工作区解析；缓存、数据、设置的最小单位都是工作区（不再区分会话），缓存位于 `<jar 同级>/.dlqq/cache/<工作区hash>/`，AI 只能读写该工作区缓存目录内的内容。
 
 **脚本工具规则**：`dlqq_build_project` / `dlqq_rebuild_project` / `dlqq_chip_*` / `dlqq_*erase_download` / `dlqq_run_project` / `dlqq_debug_project` 等**没有任何内置默认脚本路径**；未配置时直接报错“需要先配置工具路径”，并提示对应的 `dlqq_set_*_script`。配置写入 `<jar 同级>/.dlqq/settings/<工作区hash>/settings.properties` 的 `script.*` 项。
-设置脚本路径只能使用 `dlqq_set_build_script`（**资源高危，需要用户审批**）；`dlqq_set_mcp_properties` / `dlqq_reset_mcp_properties` 对 `script.*`、`permission.*`、`tool.policy.*`、`mcp.tools.*` 等保护属性**直接拒绝，不进入审批**。执行已配置的 `dlqq_build_project` **属于资源风险操作**，工作区内可直接执行，无需每次审批。
+设置脚本路径只能使用对应的 `dlqq_set_*_script`（**全部资源高危，需要用户审批**）；`dlqq_set_mcp_properties` / `dlqq_reset_mcp_properties` 对 `script.*`、`permission.*`、`tool.policy.*`、`mcp.tools.*` 等保护属性**直接拒绝，不进入审批**。执行已配置的脚本（`dlqq_build_project` / `dlqq_rebuild_project` / `dlqq_chip_*` / `dlqq_*erase_download` / `dlqq_run_project` / `dlqq_debug_project` 等）**属于资源风险操作**，工作区内可直接执行，无需每次审批。
 
 ## 七、AI 规则文件
 
@@ -325,12 +327,11 @@ bleak 为 MIT 协议随包分发，不再提供安装/更新 BLE 依赖或重建
 - 重启服务端会断开 SSE 长连接；HTTP 客户端（DSH，协议 2025-11-25）断开后**不会**自动重连 SSE、也不会重新 `initialize`/`tools/list`，所以客户端工具列表仍是旧的，新增/删除的工具对客户端不可见，**必须重启客户端**。
 - `notifications/tools/list_changed` 只在 SSE 存活时有效：服务端不重启、工具集变化时，推送后客户端约 2ms 重新 `tools/list`（已实测）。
 
-### 两个判断工具
+### 判断工具
 
 | 工具 | 说明 |
 |------|------|
 | `dlqq_get_mcp_version` | `构建时间（代码内，真实值）` 来自 `BuildInfo.BUILD_TIME`（templating-maven-plugin 编译期注入），替换 JAR 不重启不会变；`JAR清单构建时间（磁盘）` 读磁盘清单，替换后会变。两者不一致 = JAR 已换、进程仍跑旧代码 |
-| `dlqq_test_hot_reload` | 返回写死的 `HOT_RELOAD_TEST_MARK`（当前 v4），改标记重新构建可验证代码更新 |
 
 ### SSE 与重启（机制）
 
@@ -347,11 +348,11 @@ bleak 为 MIT 协议随包分发，不再提供安装/更新 BLE 依赖或重建
 5. 调 `dlqq_get_mcp_version`：代码内时间 == 磁盘清单时间 == 新值 → 已加载；代码内仍为旧值 → 未生效；
 6. 如果涉及工具增删/改名/schema 变化，重启客户端后再确认工具列表。
 
-### 动态工具管理（暂时只保留刷新）
+### 动态工具管理
 
 - 当前仅注册 `dlqq_mcp_refresh_tools`：向客户端推送 `notifications/tools/list_changed`，不改变工具集；HTTP 模式下需要客户端已打开 SSE。
-- `dlqq_mcp_hide_tools` / `dlqq_mcp_show_tools` / `dlqq_mcp_reset_tools` / `dlqq_mcp_run_tools` **源码屏蔽**，暂时不能隐藏/恢复/按名称调用工具。
-- `mcp.tools.excluded` 配置仍会被服务端读取，但当前没有工具可修改它。
+- `dlqq_mcp_set_tool_state` / `dlqq_mcp_reset_tools` / `dlqq_mcp_run_tools` **源码屏蔽**（`set_tool_state` 的代码逻辑已完整实现，取消注释即可用）。
+- `mcp.tools.excluded` 配置仍会被服务端读取，但当前没有已注册工具可修改它。
 
 ## 九、已知限制
 
