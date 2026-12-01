@@ -3,55 +3,128 @@ Third-party notices for dlqq-mcp-server
 
 This package bundles the following third-party components. Full license texts
 are provided with each component or at the URLs below.
+All licenses below were verified against the upstream project / Maven Central
+POM / installed dist-info metadata to permit redistribution in binary form.
 
 Java runtime
 ------------
-Microsoft Build of OpenJDK 25 (java\)
+Microsoft Build of OpenJDK 25.0.5.0.2 (java\)
 License: GPLv2 + Classpath Exception
 Source:  https://github.com/microsoft/openjdk
          https://openjdk.org/
-See java\legal\ for LICENSE, ASSEMBLY_EXCEPTION and ADDITIONAL_LICENSE_INFO.
+License texts: java\legal\java.base\ contains LICENSE, ASSEMBLY_EXCEPTION and
+ADDITIONAL_LICENSE_INFO; per-module notices are under java\legal\<module>\.
 
 Java libraries (libs\)
 ----------------------
-Apache-2.0:
-  Apache Batik 1.17, Apache POI 5.2.5, Apache PDFBox 3.0.1,
-  Apache Commons Codec/Collections4/Compress/IO/Lang3/Logging/Math3,
-  Apache XMLBeans 5.2.0, Apache Log4j API 2.21.1,
-  Apache XmlGraphics Commons 2.9, FlatLaf 3.6, Gson 2.10.1, java-diff-utils 4.18,
-  zip4j 2.11.5, SparseBitSet 1.3, opentest4j 1.3.0,
-  apiguardian-api 1.1.2, xml-apis 1.4.01, xml-apis-ext 1.3.04
 
-BSD-3-Clause:
-  TwelveMonkeys ImageIO 3.9.4, curvesapi 1.08
+Apache-2.0
+~~~~~~~~~~
+  Apache Batik 1.20 - anim, awt-util, bridge, codec, constants, css, dom,
+    ext, gvt, i18n, parser, script, shared-resources, svg-dom, svggen,
+    transcoder, util, xml
+  Apache POI 6.0.0 - poi, poi-ooxml, poi-ooxml-lite, poi-scratchpad
+  Apache PDFBox 3.0.8 - pdfbox, pdfbox-io, fontbox
+  Apache XMLBeans 5.4.1
+  Apache Log4j API 2.26.1
+  Apache XmlGraphics Commons 2.12
+  Apache Commons Codec 1.23.0
+  Apache Commons Collections4 4.6.0
+  Apache Commons Compress 1.28.0
+  Apache Commons IO 2.22.0
+  Apache Commons Lang3 3.18.0
+  Apache Commons Logging 1.4.0
+  Apache Commons Math3 3.6.1
+  FlatLaf 3.8
+  Gson 2.15.0
+  java-diff-utils 4.18
+  zip4j 2.11.6
+  SparseBitSet 1.3
+  error_prone_annotations 2.50.0
 
-MIT:
-  SLF4J 2.0.9, usb4java 1.3.0
+BSD-3-Clause
+~~~~~~~~~~~~
+  TwelveMonkeys ImageIO 3.15.3 - imageio-core, imageio-bmp,
+    common-image, common-io, common-lang
+  curvesapi 1.08
 
-Dual license (Apache-2.0 chosen):
-  jSerialComm 2.10.4 (LGPL-3.0 or Apache-2.0)
-  JNA 5.13.0 / jna-platform 5.13.0 (LGPL-2.1+ or Apache-2.0)
+BSD-2-Clause
+~~~~~~~~~~~~
+  zstd-jni 1.5.7-29 (JNI bindings)
+  The bundled native Zstandard library is dual licensed BSD-3-Clause / GPLv2;
+  the BSD-3-Clause option is the one used here.
+  https://github.com/luben/zstd-jni   https://github.com/facebook/zstd
 
-CPL-1.0:
-  javax.usb usb-api 1.0.2
+0BSD (BSD Zero Clause)
+~~~~~~~~~~~~~~~~~~~~~~
+  XZ for Java 1.12 - https://tukaani.org/xz/java.html
+  Note: versions up to 1.9 were public domain; 1.10 and later use 0BSD.
 
-LGPL-2.1 (native libusb inside libusb4java jars):
-  libusb 1.0 - https://libusb.info/
+MIT
+~~~
+  SLF4J 2.0.20 - slf4j-api, slf4j-simple
+  usb4java 1.3.0 - usb4java, usb4java-javax
+  libusb4java 1.3.0 - darwin-x86-64, linux-aarch64, linux-arm,
+    linux-x86, linux-x86-64, win32-x86, win32-x86-64
 
-Public Domain:
-  XZ for Java 1.9
+Dual license (Apache-2.0 option chosen)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  jSerialComm 2.11.4            LGPL-3.0 or Apache-2.0
+  JNA 5.19.1, jna-platform 5.19.1   LGPL-2.1-or-later or Apache-2.0
+  Native libusb 1.0 inside the libusb4java jars is LGPL-2.1.
+  https://libusb.info/
+
+CPL-1.0 (Common Public License)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  javax.usb usb-api 1.0.2 - JSR-80 Java USB API
+  http://opensource.org/licenses/cpl1.0.txt
+
+Apache-2.0 + SAX + W3C
+~~~~~~~~~~~~~~~~~~~~~~
+  xml-apis 1.4.01 - Apache XML Commons external APIs
+  (DOM interfaces under the W3C License, SAX under the SAX License)
+  xml-apis-ext 1.3.04 - Apache-2.0
 
 Python runtime (python\)
 ------------------------
-Python 3.14.9          PSF-2.0      https://www.python.org/
-Tcl/Tk 9.0             BSD-style    https://www.tcl.tk/
-pip 26.2.2             MIT          https://pip.pypa.io/
-bleak 3.0.2            MIT          https://github.com/hbldh/bleak
-winrt-runtime 4.1.0    MIT          https://github.com/pywinrt/pywinrt
-winrt-Windows.*        MIT          https://github.com/pywinrt/pywinrt
-ttkbootstrap 2.2.6     MIT AND (Apache-2.0 OR BSD-2-Clause)
-pillow 13.0.0          MIT-CMU (HPND)
-typing_extensions      PSF-2.0
+Python 3.14.9                    PSF-2.0    https://www.python.org/
+Tcl/Tk 9.0.4                     BSD-style  https://www.tcl.tk/
+pip 26.2.2                       MIT        https://pip.pypa.io/
+bleak 3.1.0                      MIT        https://github.com/hbldh/bleak
+winrt-runtime 4.2.1              MIT        https://github.com/pywinrt/pywinrt
+winrt-Windows.* 4!10.0.28000.2957           MIT
+  winrt-Windows.Devices.Bluetooth
+  winrt-Windows.Devices.Bluetooth.Advertisement
+  winrt-Windows.Devices.Bluetooth.GenericAttributeProfile
+  winrt-Windows.Devices.Enumeration
+  winrt-Windows.Devices.Radios
+  winrt-Windows.Foundation
+  winrt-Windows.Foundation.Collections
+  winrt-Windows.Storage.Streams
+ttkbootstrap 2.2.7    MIT AND (Apache-2.0 OR BSD-2-Clause)
+  (the bundled ttkcreator helper module is part of the same distribution)
+pillow 13.0.0                    MIT-CMU (HPND)
+typing_extensions 4.16.0         PSF-2.0
 
-See python\licenses\ for the CPython and Tcl/Tk license texts; each Python
-package also ships its license under Lib\site-packages\<name>.dist-info\.
+License texts
+~~~~~~~~~~~~~
+licenses\ holds consolidated license texts for the Java components whose own
+jar does not embed a complete text:
+  APACHE-2.0.txt, APACHE-NOTICE.txt, MIT.txt, BSD-3-CLAUSE.txt,
+  BSD-2-CLAUSE.txt, 0BSD.txt, CPL-1.0.txt, LGPL-2.1.txt, README.txt
+jars that already embed META-INF\LICENSE / NOTICE (for example POI, SLF4J,
+JNA) keep their own authoritative copy inside the jar.
+java\legal\ holds the Microsoft Build of OpenJDK license material
+(java.base\LICENSE, ASSEMBLY_EXCEPTION, ADDITIONAL_LICENSE_INFO plus the
+per-module notices).
+python\licenses\ holds the CPython (PYTHON-LICENSE.txt), Tcl (TCL-license.terms),
+Tk (TK-license.terms), pip, bleak, pillow, ttkbootstrap, typing_extensions,
+winrt-runtime and per-namespace winrt-Windows license files.
+python\licenses\pip_vendor\ holds the licenses of the libraries vendored
+inside pip (cachecontrol, certifi, distlib, distro, idna, msgpack, packaging,
+pkg_resources, platformdirs, pygments, pyproject_hooks, requests, resolvelib,
+rich, tomli, tomli_w, truststore, urllib3).
+Each Python package also ships its own license under
+Lib\site-packages\<name>.dist-info\licenses\ or LICENSE.
+Note: the Windows CPython build stores the Tcl library as tcl\libtcl*.zip and
+its license.terms lives inside that zip; Tk's license.terms is under tcl\tk*\.

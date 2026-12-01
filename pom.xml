@@ -19,7 +19,7 @@
         <maven.build.timestamp.format>yyyy-MM-dd HH:mm:ss</maven.build.timestamp.format>
         <!-- 供 templating 过滤使用（maven.build.timestamp 不能直接在模板里解析） -->
         <build.timestamp>${maven.build.timestamp}</build.timestamp>
-        <revision>255.0.0</revision>
+        <revision>v0.1.0-alpha.1</revision>
     </properties>
 
     <dependencies>

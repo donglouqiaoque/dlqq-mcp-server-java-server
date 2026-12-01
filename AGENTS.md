@@ -141,7 +141,7 @@ java -jar dlqq_mcp_server.jar --transport http --port 49129 --path /mcp
 
 ### 版本
 
-- 版本号由 `pom.xml` 的 `<revision>`（当前 `255.0.0`）控制，不再区分 debug / release，也没有 `config.properties`。
+- 版本号由 `pom.xml` 的 `<revision>`（当前 `v0.1.0-alpha.1`）控制，不再区分 debug / release，也没有 `config.properties`。
 - 构建时 Maven 会把版本与构建时间写入 JAR 清单。
 
 ### 脚本
@@ -161,14 +161,22 @@ java -jar dlqq_mcp_server.jar --transport http --port 49129 --path /mcp
 .runtime\                          # 整个目录就是部署包
 ├── start-http.bat
 ├── dlqq_mcp_server.jar            # thin jar，仅项目代码
+├── THIRD-PARTY-NOTICES.txt        # 第三方组件与许可清单
+├── LICENSE                        # 项目本体许可（MIT）
 ├── install_dlqq_mcp_dsh_client.bat / .ps1  # 自动安装 DSH 客户端插件
 ├── make_python_env.bat / .py      # 重建 Python 环境用
-├── java\                          # Microsoft OpenJDK 25（GPLv2+CE）
-├── python\                        # CPython 3.14.9 + 全部依赖
+├── java\                          # Microsoft OpenJDK 25（GPLv2+CE），含 legal\
+├── python\                        # CPython 3.14.9 + 全部依赖，含 licenses\
+├── licenses\                      # Java 侧许可正文汇总
+│   ├── APACHE-2.0.txt / APACHE-NOTICE.txt
+│   ├── MIT.txt / BSD-3-CLAUSE.txt / BSD-2-CLAUSE.txt / 0BSD.txt
+│   ├── CPL-1.0.txt / LGPL-2.1.txt
+│   └── README.txt                 # 各许可与组件的对应关系
 └── libs\                          # 全部 Maven 依赖
 ```
 
-- 发行打包时把 `LICENSE` 复制进 zip 根目录，把 `THIRD-PARTY-NOTICES.txt` 复制进 `.runtime`（jar 同级；实际发行版只有这一层目录）。
+- 发行打包时把 `LICENSE` 复制进 zip 根目录，把 `THIRD-PARTY-NOTICES.txt` 与 `licenses\` 复制进 `.runtime`（jar 同级；实际发行版只有这一层目录）。
+- `libs\` 中部分 jar 自带 `META-INF\LICENSE`/`NOTICE`（如 POI、SLF4J、JNA），其余 jar（Gson、usb4java、libusb4java、xz、usb-api、jSerialComm、zstd-jni、TwelveMonkeys 等）不含许可正文，由 `licenses\` 统一补齐。
 - 默认端口 **49129**；被占用时控制台提示输入新端口，**直接回车 = 重试默认端口**。
 - 缺少 `java\`、`libs\`、`python\` 任一目录时，脚本直接报错"安装不完整"，不回退到系统环境。
 - `java\` 缺失不会回退 PATH 上的 java；`python\` 缺失则 BLE 工具不可用。

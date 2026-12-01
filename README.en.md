@@ -117,12 +117,15 @@ java -Dfile.encoding=UTF-8 -jar dlqq_mcp_server.jar --transport http --port 4912
 .runtime\                        # the whole directory is the deployment package
 ├── start-http.bat               # ASCII-only launcher (port 49129)
 ├── dlqq_mcp_server.jar          # thin JAR
+├── THIRD-PARTY-NOTICES.txt      # third-party components and licenses (read by the Credits tab)
+├── LICENSE                      # project license (MIT)
 ├── install_dlqq_mcp_dsh_client.bat / .ps1  # install the DSH client plugin automatically
 ├── make_python_env.bat / .py    # rebuild the Python runtime
-├── java\                        # Microsoft OpenJDK 25
+├── java\                        # Microsoft OpenJDK 25 (includes legal\)
 │   └── bin\java.exe
-├── python\                      # CPython 3.14.9 with dependencies
+├── python\                      # CPython 3.14.9 with dependencies (includes licenses\)
 │   └── python.exe
+├── licenses\                    # consolidated license texts for Java components
 └── libs\                        # all Maven dependencies
 ```
 
@@ -953,7 +956,7 @@ Call a removed tool:
 
 ## Tech stack
 
-- Java 25, Maven, shaded JAR
+- Java 25, Maven, thin JAR plus `libs\`
 - MCP JSON-RPC 2.0 over stdio and Streamable HTTP (`com.sun.net.httpserver`)
 - Apache PDFBox / POI, Batik, zip4j, commons-compress, usb4java, JNA, Gson, SLF4J
 - Python 3.10+ (build time only) to generate `.runtime\python`; runtime uses the bundled `.runtime\python\`

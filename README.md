@@ -871,12 +871,15 @@ curl -X POST http://localhost:49129/mcp -H "Content-Type: application/json" \
 .runtime\
 ├── start-http.bat
 ├── dlqq_mcp_server.jar            # thin jar
+├── THIRD-PARTY-NOTICES.txt        # 第三方组件与许可清单（版权鸣谢页读取）
+├── LICENSE                        # 项目本体许可（MIT）
 ├── install_dlqq_mcp_dsh_client.bat / .ps1  # 自动安装 DSH 客户端插件
 ├── make_python_env.bat / .py      # 重建 Python 环境
-├── java\                          # Microsoft OpenJDK 25
+├── java\                          # Microsoft OpenJDK 25（含 legal\）
 │   └── bin\java.exe
-├── python\                        # CPython 3.14.9 + 全部依赖
+├── python\                        # CPython 3.14.9 + 全部依赖（含 licenses\）
 │   └── python.exe
+├── licenses\                      # Java 侧许可正文汇总
 └── libs\                          # 全部 Maven 依赖
 ```
 
@@ -2441,12 +2444,12 @@ curl -X POST http://localhost:49129/mcp -H "Content-Type: application/json" \
 - 依赖：
   - jSerialComm（UART串口通信）
   - usb4java（USB HID/CDC 通信）
-  - Python bleak库（BLE蓝牙通信，经 `ble_tools.py` + Socket）
-  - Apache POI 5.2.5（Office文件处理：DOC/DOCX/XLS/XLSX/PPT/PPTX）
-  - Apache PDFBox 3.0.1（PDF文件处理）
-  - Apache Batik 1.17（SVG 渲染，图片格式转换）
+  - Python bleak 库（BLE 蓝牙通信，经无界面后端 `ble_service.py` + stdin/stdout JSON）
+  - Apache POI 6.0.0（Office文件处理：DOC/DOCX/XLS/XLSX/PPT/PPTX）
+  - Apache PDFBox 3.0.8（PDF文件处理）
+  - Apache Batik 1.20（SVG 渲染，图片格式转换）
   - zip4j（ZIP压缩/AES加密）
-  - Apache Commons Compress 1.25 + XZ（7z/tar/gz/bz2/xz/rar/cpio/ar 解压）
+  - Apache Commons Compress 1.28.0 + XZ（7z/tar/gz/bz2/xz/rar/cpio/ar 解压）
   - Gson（JSON 序列化）
   - SLF4J Simple（日志）
 

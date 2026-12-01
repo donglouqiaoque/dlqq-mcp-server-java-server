@@ -963,7 +963,7 @@ public class AITools {
                     if (deleted) {
                         return textResult("文件已删除: " + filePath);
                     } else {
-                        return textResult("用户取消了删除操作");
+                        return cancelledResult("用户取消了删除操作，文件未删除: " + filePath);
                     }
                 } catch (IOException e) {
                     return errorResult("删除失败: " + e.getMessage());
@@ -1194,7 +1194,7 @@ public class AITools {
                     if (deleted) {
                         return textResult("文件夹已删除: " + dirPath);
                     } else {
-                        return textResult("用户取消了删除操作");
+                        return cancelledResult("用户取消了删除操作，文件夹未删除: " + dirPath);
                     }
                 } catch (IOException e) {
                     return errorResult("删除失败: " + e.getMessage());
@@ -1851,7 +1851,7 @@ public class AITools {
                 try {
                     DialogTools.DialogResult result = DialogTools.showTextInputDialog(title, message != null ? message : "");
                     if (result == null || !result.isConfirmed()) {
-                        return textResult("用户取消了输入");
+                        return cancelledResult("用户取消了输入，未获得任何文本");
                     }
                     return textResult(result.getTextInput() != null ? result.getTextInput() : "");
                 } catch (Exception e) {
@@ -1935,7 +1935,7 @@ public class AITools {
                     String[] paths = DialogTools.showFileChooser(title, extArray, false);
 
                     if (paths.length == 0) {
-                        return textResult("用户未选择文件");
+                        return cancelledResult("用户未选择文件，文件选择已取消");
                     }
 
                     return textResult(paths[0]);
@@ -1960,6 +1960,13 @@ public class AITools {
      */
     private CallToolResult errorResult(String error) {
         return result(ResultCode.FAILURE, error);
+    }
+
+    /**
+     * 创建“用户取消”结果：用户主动取消或拒绝时使用，结果码为 CANCELLED（属失败）。
+     */
+    private CallToolResult cancelledResult(String text) {
+        return result(ResultCode.CANCELLED, text);
     }
 
     /**

@@ -140,7 +140,7 @@ Full examples are in the "8) Connect over HTTP (Streamable HTTP)" section of [RE
 
 ### Version
 
-- The version comes from `pom.xml` `<revision>` (currently `255.0.0`); there is no debug/release split and no `config.properties`.
+- The version comes from `pom.xml` `<revision>` (currently `v0.1.0-alpha.1`); there is no debug/release split and no `config.properties`.
 - Maven writes the version and build time into the JAR manifest.
 
 ### Scripts
@@ -160,14 +160,22 @@ Full examples are in the "8) Connect over HTTP (Streamable HTTP)" section of [RE
 .runtime\                          # the whole directory is the deployment package
 ├── start-http.bat
 ├── dlqq_mcp_server.jar            # thin jar, project code only
+├── THIRD-PARTY-NOTICES.txt        # third-party components and licenses
+├── LICENSE                        # project license (MIT)
 ├── install_dlqq_mcp_dsh_client.bat / .ps1  # install the DSH client plugin automatically
 ├── make_python_env.bat / .py      # rebuild the Python runtime
-├── java\                          # Microsoft OpenJDK 25 (GPLv2+CE)
-├── python\                        # CPython 3.14.9 with all dependencies
+├── java\                          # Microsoft OpenJDK 25 (GPLv2+CE), includes legal\
+├── python\                        # CPython 3.14.9 with all dependencies, includes licenses\
+├── licenses\                      # consolidated license texts for Java components
+│   ├── APACHE-2.0.txt / APACHE-NOTICE.txt
+│   ├── MIT.txt / BSD-3-CLAUSE.txt / BSD-2-CLAUSE.txt / 0BSD.txt
+│   ├── CPL-1.0.txt / LGPL-2.1.txt
+│   └── README.txt                 # component-to-license mapping
 └── libs\                          # all Maven dependencies
 ```
 
-- When packaging a release, copy `LICENSE` into the zip root and copy `THIRD-PARTY-NOTICES.txt` into `.runtime` (next to the JAR; the release layout has no parent directory).
+- When packaging a release, copy `LICENSE` into the zip root and copy `THIRD-PARTY-NOTICES.txt` plus `licenses\` into `.runtime` (next to the JAR; the release layout has no parent directory).
+- Some jars in `libs\` embed their own `META-INF\LICENSE`/`NOTICE` (POI, SLF4J and JNA do); the remaining jars (Gson, usb4java, libusb4java, xz, usb-api, jSerialComm, zstd-jni, TwelveMonkeys and others) embed no license text and are covered by `licenses\`.
 - Default port is **49129**; if it is in use the console asks for another port, **Enter** retries the default port.
 - If `java\`, `libs\` or `python\` is missing the launcher fails with an explicit "incomplete package" error and never falls back to the system environment.
 - `java\` missing does not fall back to a `java` on `PATH`; `python\` missing disables the BLE tools.
