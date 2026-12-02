@@ -177,7 +177,6 @@ public class DialogTools {
                 // 主面板
                 JPanel mainPanel = new JPanel(new BorderLayout(10, 10));
                 mainPanel.setBorder(BorderFactory.createEmptyBorder(15, 15, 15, 15));
-                mainPanel.add(DialogUi.logoLabel(48), BorderLayout.WEST);
 
                 // 消息标签 - 支持多行显示
                 JTextArea messageArea = new JTextArea(message);
@@ -445,7 +444,6 @@ public class DialogTools {
                 // 主面板
                 JPanel mainPanel = new JPanel(new BorderLayout(10, 10));
                 mainPanel.setBorder(BorderFactory.createEmptyBorder(15, 15, 15, 15));
-                mainPanel.add(DialogUi.logoLabel(48), BorderLayout.WEST);
 
                 // 消息区域 - 支持多行显示
                 JTextArea messageArea = new JTextArea(message);
@@ -553,7 +551,6 @@ public class DialogTools {
                 // 主面板
                 JPanel mainPanel = new JPanel(new BorderLayout(10, 10));
                 mainPanel.setBorder(BorderFactory.createEmptyBorder(15, 15, 15, 15));
-                mainPanel.add(DialogUi.logoLabel(48), BorderLayout.WEST);
 
                 // 消息区域 - 支持多行显示
                 JTextArea messageArea = new JTextArea(message);
@@ -645,7 +642,6 @@ public class DialogTools {
 
                 JPanel mainPanel = new JPanel(new BorderLayout(10, 10));
                 mainPanel.setBorder(BorderFactory.createEmptyBorder(15, 15, 15, 15));
-                mainPanel.add(DialogUi.logoLabel(48), BorderLayout.WEST);
 
                 JTextArea messageArea = new JTextArea(message);
                 messageArea.setEditable(false);

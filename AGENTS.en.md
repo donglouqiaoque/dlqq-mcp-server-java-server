@@ -247,6 +247,10 @@ immediately. The tool total timeout = approval + execution, default 50 s, overri
 `dlqq_build_debug_project`, `dlqq_rebuild_run_project`, `dlqq_rebuild_debug_project`) default to
 `no_wait=true` background execution** (they return immediately with no total timeout; pass an explicit
 `no_wait=false` to force foreground). On timeout the approval window closes and execution is aborted.
+`no_wait` is accepted **only by background-style tools**: the six run/debug script tools above have an empty
+schema, so the server allows it for them directly; `dlqq_run_command` / `dlqq_run_powershell` / `dlqq_run_pwsh`
+declare `no_wait` in their own schemas. Every other tool rejects `no_wait` as an unknown argument
+(`INVALID_ARGUMENT`); `tool_timeout_seconds` remains universal across all tools.
 `dlqq_overwrite_file` is special: a missing target fails before approval with a `dlqq_create_file` hint;
 when the target is at most 1 MiB / 20,000 lines and line-level similarity is >= 90% (changed lines
 <= `max(3, old lines x 10%)`), the tool is downgraded to risky; otherwise it stays high-risk.

@@ -102,8 +102,21 @@ Output (the version comes from `pom.xml` `<revision>`):
 └── exe\    dmsjs-<version>-win-x86_64-installer.exe
 ```
 
-The installer defaults to `D:\Soft\dlqq\dmsjs\<version>`; the desktop shortcut and the
-installer icon are taken from `start-http.exe`.
+The installer defaults to `D:\Soft\dlqq\dmsjs\<version>`. The application name shown by the
+installer, the Start-menu entries and the desktop shortcut are all **"鸫楼桥鹊MCP服务器"**
+(the uninstall entry reads "卸载 鸫楼桥鹊MCP服务器"); every icon is taken from `start-http.exe`.
+
+The uninstaller asks whether to keep user data:
+
+- **Yes**: keep `.dlqq\` (cache/logs/settings) and `default_workspace\` so a later install can reuse them;
+- **No**: remove both directories as well;
+- **Cancel**: abort the uninstall.
+
+Whichever you pick, the `python\`, `java\` and `libs\` directories are always removed in full.
+Python writes `__pycache__` under `python\Lib\` and `python\Lib\site-packages\` at run time; those
+files are not part of the install manifest, so without an explicit cleanup the directory survives
+and the install root cannot be deleted. The service also starts Python with `-B` (no bytecode
+files) so those caches are never created in the first place.
 
 Inno Setup is permissively licensed and free for commercial products; it is copyright
 Jordan Russell, and this project gratefully acknowledges it. See the
@@ -422,7 +435,10 @@ Levels: `chat` < `readonly` < `approval` < `highrisk` < `full` < `custom`.
   they return immediately with no total timeout; pass an explicit `no_wait=false` to force foreground;
 - Override per call with `params._meta["dlqq/toolTimeoutSeconds"]` or `tool_timeout_seconds`
   (takes precedence over the defaults above);
-- Background calls (`no_wait=true`) return immediately and are not bounded by the total timeout;
+- `no_wait` is accepted **only by background-style tools**: the six run/debug script tools above have an
+  empty schema, so the server allows it for them directly; `dlqq_run_command` / `dlqq_run_powershell` /
+  `dlqq_run_pwsh` declare `no_wait` in their own schemas. Every other tool rejects `no_wait` as an unknown
+  argument (`INVALID_ARGUMENT`); `tool_timeout_seconds` remains universal across all tools;
 - On timeout the approval window is closed, execution is aborted and a clear error is returned;
 - Every approval window counts down the remaining tool time and auto-closes on timeout.
 

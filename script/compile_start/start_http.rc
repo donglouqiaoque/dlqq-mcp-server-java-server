@@ -1,0 +1,14 @@
+/*
+ * dlqq-mcp-server HTTP launcher - resource script.
+ *
+ * Embeds the application icon into start-http.exe so the release package no
+ * longer needs a separate logo.ico file. The icon path is resolved relative to
+ * this .rc file (compile_start_exe.bat runs from this directory).
+ *
+ * Build with:  windres start_http.rc -O coff -o start_http.res
+ *
+ * RULE: keep this file ASCII-only.
+ */
+
+/* Resource id 1 is the primary application icon shown by Explorer. */
+1 ICON "logo.ico"

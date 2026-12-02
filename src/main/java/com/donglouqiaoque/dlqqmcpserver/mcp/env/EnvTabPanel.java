@@ -174,16 +174,17 @@ public final class EnvTabPanel extends JPanel implements RefreshableTab {
                     });
                     return;
                 }
-                String version = firstLine(runAndCapture("python", pythonExe, "-s", "-P", "-c",
+                // -B: 不写 .pyc，避免在安装目录的 python\Lib 下留下 __pycache__
+                String version = firstLine(runAndCapture("python", pythonExe, "-B", "-s", "-P", "-c",
                         "import sys;print(sys.version.split()[0])"), "未知");
-                String pipVersion = firstLine(runAndCapture("pip", pythonExe, "-s", "-P", "-m", "pip",
+                String pipVersion = firstLine(runAndCapture("pip", pythonExe, "-B", "-s", "-P", "-m", "pip",
                         "--version"), "不可用");
                 String bleakCode = "import importlib.metadata as m\n"
                         + "try:\n"
                         + "    print(m.version('bleak'))\n"
                         + "except Exception:\n"
                         + "    print('未安装')\n";
-                String bleak = firstLine(runAndCapture("bleak", pythonExe, "-s", "-P", "-c", bleakCode), "未安装");
+                String bleak = firstLine(runAndCapture("bleak", pythonExe, "-B", "-s", "-P", "-c", bleakCode), "未安装");
                 SwingUtilities.invokeLater(() -> {
                     pythonExeValue.setText(pythonExe.getAbsolutePath());
                     pythonVersionValue.setText(version);

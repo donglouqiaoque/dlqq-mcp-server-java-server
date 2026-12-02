@@ -1,15 +1,15 @@
 package com.donglouqiaoque.dlqqmcpserver.mcp.tools;
 
-import javax.swing.ImageIcon;
 import javax.swing.JFrame;
-import javax.swing.JLabel;
 import javax.swing.JScrollPane;
 import javax.swing.JTextArea;
 import java.awt.Dimension;
-import java.awt.Image;
 
 /**
- * 对话框通用外观工具：统一 LOGO 与按内容自适应窗口大小。
+ * 对话框通用外观工具：统一窗口图标与按内容自适应窗口大小。
+ *
+ * <p>对话框只在标题栏设置一次 LOGO（见 {@link #applyIcon}），内容区不再重复绘制，
+ * 避免同一个 LOGO 在一个窗口里出现两次。</p>
  */
 final class DialogUi {
 
@@ -22,18 +22,6 @@ final class DialogUi {
     static void applyIcon(JFrame frame, String toolName) {
         LogoLoader.applyTo(frame, toolName);
         frame.setAlwaysOnTop(true);
-    }
-
-    /**
-     * 返回内容区使用的 LOGO 标签（按边长缩放，失败时返回空标签）。
-     */
-    static JLabel logoLabel(int size) {
-        Image logo = LogoLoader.load();
-        if (logo == null) {
-            return new JLabel();
-        }
-        Image scaled = logo.getScaledInstance(size, size, Image.SCALE_SMOOTH);
-        return new JLabel(new ImageIcon(scaled));
     }
 
     /**

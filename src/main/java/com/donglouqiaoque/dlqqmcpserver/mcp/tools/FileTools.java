@@ -332,7 +332,6 @@ public class FileTools {
                 // 主面板
                 JPanel mainPanel = new JPanel(new BorderLayout(10, 10));
                 mainPanel.setBorder(BorderFactory.createEmptyBorder(15, 15, 15, 15));
-                mainPanel.add(DialogUi.logoLabel(48), BorderLayout.WEST);
 
                 // 消息区域
                 String message = "检测到您即将在【项目目录外】执行 " + operation + " 操作！\n\n"
@@ -511,7 +510,6 @@ public class FileTools {
                     // 主面板
                     JPanel mainPanel = new JPanel(new BorderLayout(10, 10));
                     mainPanel.setBorder(BorderFactory.createEmptyBorder(15, 15, 15, 15));
-                    mainPanel.add(DialogUi.logoLabel(48), BorderLayout.WEST);
 
                     // 消息区域
                     JTextArea messageArea = new JTextArea(message.toString());

@@ -11,10 +11,4 @@ target
 .runtime
 .ai*
 
-script/install_client
-script/make_release
-script/make_runtime
-script/compile_start/*
-!script/compile_start/start_http.c
-
 !.gitkeep

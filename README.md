@@ -570,7 +570,19 @@ powershell -NoProfile -ExecutionPolicy Bypass -File script\make_release\make_rel
 └── exe\    dmsjs-<版本>-win-x86_64-installer.exe
 ```
 
-安装包默认装到 `D:\Soft\dlqq\dmsjs\<版本>`，桌面快捷方式与安装图标取自 `start-http.exe`。
+安装包默认装到 `D:\Soft\dlqq\dmsjs\<版本>`；安装程序里显示的应用名、开始菜单项与桌面快捷方式名都是
+**「鸫楼桥鹊MCP服务器」**（卸载项为「卸载 鸫楼桥鹊MCP服务器」），图标取自 `start-http.exe`。
+
+卸载时会询问是否保留用户数据：
+
+- **选「是」**：保留 `.dlqq\`（缓存/日志/配置）与 `default_workspace\`，下次安装可直接沿用；
+- **选「否」**：连同这两个目录一起删除；
+- **选「取消」**：放弃卸载。
+
+无论选哪项，`python\`、`java\`、`libs\` 三个目录都会整目录删除。原因是 Python 解释器在运行时会
+往 `python\Lib\` 与 `python\Lib\site-packages\` 下写 `__pycache__`，这些文件不在安装清单里，
+不显式清理会导致卸载后目录残留、安装目录删不掉。
+服务启动 Python 时也统一带 `-B`（不写字节码），从源头避免产生这类缓存文件。
 
 Inno Setup 采用宽松许可，允许随商业产品免费使用；其版权归 Jordan Russell，
 本项目在此致谢。详见 `THIRD-PARTY-NOTICES.txt` 的「Build tools and acknowledgements」一节。
@@ -2903,7 +2915,7 @@ settings.json
 - **构建/烧录类脚本工具默认 300 秒**（`dlqq_build_project`、`dlqq_rebuild_project`、`dlqq_chip_erase`、`dlqq_chip_download`、`dlqq_erase_download`、`dlqq_build_erase_download`、`dlqq_rebuild_erase_download`）；
 - **运行/调试类脚本工具默认按 `no_wait=true` 后台执行**（`dlqq_run_project`、`dlqq_debug_project`、`dlqq_build_run_project`、`dlqq_build_debug_project`、`dlqq_rebuild_run_project`、`dlqq_rebuild_debug_project`），立即返回、不设总超时；显式传 `no_wait=false` 可强制前台执行；
 - 可通过请求指定：`params._meta["dlqq/toolTimeoutSeconds"]` 或参数 `tool_timeout_seconds`（优先级高于上述默认值）；
-- 后台进程类调用（`no_wait=true`）立即返回，不受总超时限制；
+- `no_wait` **只对后台运行类放行**：上述 6 个运行/调试类脚本工具（schema 为空）由服务端直接允许，`dlqq_run_command` / `dlqq_run_powershell` / `dlqq_run_pwsh` 在自己的 schema 里声明了 `no_wait`；其余工具一律不接受 `no_wait`，传入会按未知参数报 `INVALID_ARGUMENT`（`tool_timeout_seconds` 则对所有工具通用）；
 - 超时处理：**立即关闭审批窗口、中断工具执行并返回明确错误**；
 - 所有审批窗口的倒计时 = 工具总超时的剩余时间，超时自动关闭并返回"用户未批准"。
 

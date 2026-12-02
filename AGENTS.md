@@ -239,6 +239,9 @@ src/main/resources/
 **运行/调试类脚本工具（`dlqq_run_project`、`dlqq_debug_project`、`dlqq_build_run_project`、`dlqq_build_debug_project`、
 `dlqq_rebuild_run_project`、`dlqq_rebuild_debug_project`）默认以 `no_wait=true` 后台方式执行**，立即返回、不设总超时
 （显式传 `no_wait=false` 可强制前台执行）；超时立即关闭审批窗口并终止执行。
+`no_wait` **只对后台运行类放行**：上述 6 个运行/调试类脚本工具（schema 为空）由服务端直接允许，
+`dlqq_run_command` / `dlqq_run_powershell` / `dlqq_run_pwsh` 在自己的 schema 里声明了 `no_wait`；
+其余工具一律不接受 `no_wait`，传入会按未知参数报 `INVALID_ARGUMENT`（`tool_timeout_seconds` 则对所有工具通用）。
 `dlqq_overwrite_file` 例外：文件不存在时审批前直接报错（提示改用 `dlqq_create_file`）；目标不超过
 1 MiB / 20000 行且新旧内容行级相似度 ≥ 90%（改动行数 ≤ `max(3, 旧行数×10%)`）时降级为风险工具，
 否则保持高危；文件过大、无法读取/解码或 diff 失败时一律保持高危。

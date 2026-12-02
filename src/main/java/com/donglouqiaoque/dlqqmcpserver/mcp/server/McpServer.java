@@ -628,7 +628,7 @@ public class McpServer {
             return;
         }
         // 参数先校验：未知参数直接报错，不进入审批（避免“批准后才发现参数错误”）
-        String argumentError = validateUnknownArguments(handler, arguments);
+        String argumentError = validateUnknownArguments(toolName, handler, arguments);
         if (argumentError != null) {
             sendResponse(request.getId(), toolError(ResultCode.INVALID_ARGUMENT, argumentError));
             return;
@@ -752,8 +752,30 @@ public class McpServer {
         return ToolPolicy.isBackgroundDefaultTool(toolName);
     }
 
-    /** 校验工具参数：未知参数直接报错（在审批之前执行）。 */
-    private String validateUnknownArguments(ToolHandler handler, Map<String, Object> arguments) {
+    /**
+     * 通用参数白名单：不需要在各工具自己的 schema 里声明的参数。
+     *
+     * <p>{@code tool_timeout_seconds} 对所有工具生效（覆盖单次调用总超时）。</p>
+     *
+     * <p>{@code no_wait} <b>只对后台运行类脚本工具放行</b>（见
+     * {@link ToolPolicy#isBackgroundDefaultTool}）：这类工具的输入 schema 为空，
+     * 无法自行声明该参数。其余工具必须在自己的 schema 里声明 {@code no_wait}
+     * 才接受（如 {@code dlqq_run_command}），否则一律按未知参数拒绝。</p>
+     */
+    private static boolean isUniversalArgument(String toolName, String key) {
+        if ("tool_timeout_seconds".equals(key)) {
+            return true;
+        }
+        return "no_wait".equals(key) && ToolPolicy.isBackgroundDefaultTool(toolName);
+    }
+
+    /**
+     * 校验工具参数：未知参数直接报错（在审批之前执行）。
+     *
+     * <p>通用参数按 {@link #isUniversalArgument} 判断，其余必须在工具 schema 内。</p>
+     */
+    private String validateUnknownArguments(String toolName, ToolHandler handler,
+                                           Map<String, Object> arguments) {
         if (handler == null || arguments == null || arguments.isEmpty()) {
             return null;
         }
@@ -763,8 +785,7 @@ public class McpServer {
         }
         Set<String> validParams = inputSchema.getProperties().keySet();
         for (String key : arguments.keySet()) {
-            // 通用参数：所有工具都可接受，不需要在各自的 schema 里声明
-            if ("tool_timeout_seconds".equals(key) || "no_wait".equals(key)) {
+            if (isUniversalArgument(toolName, key)) {
                 continue;
             }
             if (!validParams.contains(key)) {
@@ -905,7 +926,7 @@ public class McpServer {
         String finalDescription = EDITING_TOOLS.contains(name) && description != null
             ? description + EDITING_HINT
             : description;
-        toolHandlers.put(name, new ToolHandler(finalDescription, inputSchema, handler));
+        toolHandlers.put(name, new ToolHandler(name, finalDescription, inputSchema, handler));
         capabilities.setTools(true);
     }
 
@@ -974,12 +995,14 @@ public class McpServer {
      * 工具处理器
      */
     private static class ToolHandler {
+        private final String name;
         private final String description;
         private final ToolInputSchema inputSchema;
         private final Function<Map<String, Object>, CallToolResult> handler;
 
-        ToolHandler(String description, ToolInputSchema inputSchema, 
+        ToolHandler(String name, String description, ToolInputSchema inputSchema,
                    Function<Map<String, Object>, CallToolResult> handler) {
+            this.name = name;
             this.description = description;
             this.inputSchema = inputSchema;
             this.handler = handler;
@@ -994,10 +1017,13 @@ public class McpServer {
         }
 
         CallToolResult call(Map<String, Object> arguments) {
-            // 校验参数：检测未知参数
-            if (inputSchema != null && inputSchema.getProperties() != null) {
+            // 校验参数：检测未知参数（与 handleToolsCall 的前置校验使用同一套规则）
+            if (inputSchema != null && inputSchema.getProperties() != null && arguments != null) {
                 Set<String> validParams = inputSchema.getProperties().keySet();
                 for (String key : arguments.keySet()) {
+                    if (isUniversalArgument(name, key)) {
+                        continue;
+                    }
                     if (!validParams.contains(key)) {
                         return toolError(ResultCode.INVALID_ARGUMENT,
                                 "未知参数: " + key + "，有效参数为: " + String.join(", ", validParams));
@@ -1011,7 +1037,6 @@ public class McpServer {
             }
         }
     }
-
     /** 构造带 ResultCode 的工具错误结果；文本只用于展示，不参与成败判断。 */
     private static CallToolResult toolError(ResultCode code, String message) {
         CallToolResult result = new CallToolResult();

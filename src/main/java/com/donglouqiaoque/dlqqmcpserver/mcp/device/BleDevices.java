@@ -70,7 +70,10 @@ public final class BleDevices {
             if (python == null) {
                 throw new IllegalStateException("未找到项目自带的 python 运行时（python/python.exe）");
             }
-            ProcessBuilder builder = new ProcessBuilder(python, "-s", "-P",
+            // -B: 不写 .pyc。缺少该参数时，首次 import bleak 会在安装目录的
+            // python\Lib 与 python\Lib\site-packages 下生成大量 __pycache__，
+            // 这些文件不在安装清单里，会导致卸载后 python 目录残留删不掉。
+            ProcessBuilder builder = new ProcessBuilder(python, "-B", "-s", "-P",
                     new File(pythonDir, "ble_service.py").getAbsolutePath());
             builder.directory(new File(pythonDir));
             builder.redirectError(ProcessBuilder.Redirect.INHERIT);
