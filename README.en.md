@@ -79,20 +79,62 @@ Or call Maven directly:
 mvn clean package -DskipTests
 ```
 
+### 1.5 Build the release package (optional)
+
+The release package is produced in one shot by `script\make_release\make_release_env.ps1`, which:
+
+- generates a trimmed JRE with jlink from `.runtime\java\jmods` (only the required modules);
+- copies a minimal Python runtime from `.runtime\python` (drops tcl/tkinter/pip/PIL and friends);
+- collects every license text for Java, Python and the third-party jars;
+- writes a `tar.xz` archive (LZMA2, about 8% smaller than zip);
+- compiles a single-file installer with [Inno Setup](https://jrsoftware.org/isinfo.php).
+
+```cmd
+powershell -NoProfile -ExecutionPolicy Bypass -File script\make_release\make_release_env.ps1
+```
+
+Output (the version comes from `pom.xml` `<revision>`):
+
+```text
+.release\dmsjs-<version>\
+├── bin\    release payload
+├── zip\    dmsjs-<version>-win-x86_64-bin.tar.xz
+└── exe\    dmsjs-<version>-win-x86_64-installer.exe
+```
+
+The installer defaults to `D:\Soft\dlqq\dmsjs\<version>`; the desktop shortcut and the
+installer icon are taken from `start-http.exe`.
+
+Inno Setup is permissively licensed and free for commercial products; it is copyright
+Jordan Russell, and this project gratefully acknowledges it. See the
+"Build tools and acknowledgements" section of `THIRD-PARTY-NOTICES.txt`.
+
 ## Run
 
 ### Start arguments
 
 | Argument | Meaning |
 |----------|---------|
+| `-h` / `-help` / `--help` | Print full usage and exit **without starting the server** (no `.dlqq` or `default_workspace` is created) |
+| `-v` / `-version` / `--version` | Print version, build time and Java version, then exit **without starting the server** |
 | `--transport http\|stdio` | Transport, default `stdio` |
-| `--port N` | HTTP port, default `49129` |
+| `--port N` | HTTP port, default `49129` (valid range 1-65535) |
 | `--path /mcp` | HTTP path, default `/mcp` |
 | `--workspace <dir>` | Workspace root for all tool relative paths (highest priority) |
 | `--session-meta-key <key>` | `_meta` key for the conversation session id, default `dsh/sessionId` |
 | `--session-agent-meta-key <key>` | `_meta` key for the agent id, default `dsh/agentId` |
 | `--session-workspace-meta-key <key>` | `_meta` key for the session workspace dir (cwd), default `dsh/workspace` |
 | `--session-idle-minutes <n>` | Idle session reclamation in minutes, default 30; `0` disables |
+
+**Argument validation**: an unknown argument, a missing value or an invalid value makes the server **exit without
+starting** — it prints the error and the full usage, with exit code **2** (`-help`/`-version` exit with code **0**).
+Validation happens before any initialization, so no runtime directories or log files are created.
+
+```bash
+java -jar dlqq_mcp_server.jar --help      # usage, exit code 0
+java -jar dlqq_mcp_server.jar --version   # version, exit code 0
+java -jar dlqq_mcp_server.jar --foo       # error + usage, exit code 2
+```
 
 ### stdio (default)
 
@@ -373,7 +415,13 @@ Levels: `chat` < `readonly` < `approval` < `highrisk` < `full` < `custom`.
 
 - Client (DSH plugin) default per-call timeout: **60 s**, configurable via `toolCallTimeoutMs`;
 - Server-side total timeout = **approval time + execution time**, default **50 s**;
-- Override per call with `params._meta["dlqq/toolTimeoutSeconds"]` or `tool_timeout_seconds`;
+- **Build/flash script tools default to 300 s** (`dlqq_build_project`, `dlqq_rebuild_project`, `dlqq_chip_erase`,
+  `dlqq_chip_download`, `dlqq_erase_download`, `dlqq_build_erase_download`, `dlqq_rebuild_erase_download`);
+- **Run/debug script tools default to `no_wait=true` background execution** (`dlqq_run_project`, `dlqq_debug_project`,
+  `dlqq_build_run_project`, `dlqq_build_debug_project`, `dlqq_rebuild_run_project`, `dlqq_rebuild_debug_project`):
+  they return immediately with no total timeout; pass an explicit `no_wait=false` to force foreground;
+- Override per call with `params._meta["dlqq/toolTimeoutSeconds"]` or `tool_timeout_seconds`
+  (takes precedence over the defaults above);
 - Background calls (`no_wait=true`) return immediately and are not bounded by the total timeout;
 - On timeout the approval window is closed, execution is aborted and a clear error is returned;
 - Every approval window counts down the remaining tool time and auto-closes on timeout.
@@ -691,11 +739,11 @@ Parameter lists below: `name` = required, `[name]` = optional. Path parameters a
 | `dlqq_clear_file` | `file_path`*, `[charset]` | Empties the file but keeps it |
 | `dlqq_append_file` | `file_path`*, `content`*, `[charset]` | Creates the file if missing |
 | `dlqq_remove_lines_in_file` | `file_path`*, `start_line`*, `end_line`*, `[charset]` | `end_line = -1` means end of file |
-| `dlqq_replace_lines_in_file` | `file_path`*, `start_line`*, `end_line`*, `content`*, `[charset]` | Multi-line replacement |
+| `dlqq_replace_lines_in_file` | `file_path`*, `start_line`*, `end_line`*, `content`*, `[charset]`, `[expected_text]` | Multi-line replacement; `expected_text` must be the raw text without line-number prefixes (get it via `dlqq_read_file` with `raw=true`); trailing newlines are ignored, inner indentation is compared strictly |
 | `dlqq_insert_text_in_file` | `file_path`*, `line`*, `content`*, `[charset]` | Inserts before the given line |
-| `dlqq_replace_text_in_file` | `file_path`*, `search_text`*, `replace_text`*, `[mode]`, `[charset]`, `[start_line]`, `[end_line]` | `mode`: text / regex; shows changed lines with ±5 context |
-| `dlqq_replace_text_in_dir` | `dir_path`*, `search_text`*, `replace_text`*, `[mode]`, `[charset]`, `[file_extensions]`, `[max_files]` | Batch replace with report; respects AI rules |
-| `dlqq_remove_text_in_file` | `file_path`*, `search_text`*, `[mode]`, `[charset]`, `[start_line]`, `[end_line]` | Replace matched text with empty string |
+| `dlqq_replace_text_in_file` | `file_path`*, `search_text`*, `replace_text`*, `[mode]`, `[charset]`, `[start_line]`, `[end_line]` | `mode`: text / regex; shows changed lines with ±5 context; requires the whole file read via `dlqq_read_file` **or** a prior search of the same file with the same `search_text` + `mode` |
+| `dlqq_replace_text_in_dir` | `dir_path`*, `search_text`*, `replace_text`*, `[mode]`, `[charset]`, `[file_extensions]`, `[max_files]` | Batch replace with report; respects AI rules; reuses the latest matching `dlqq_search_text_in_dir` record (same dir/text/mode) and verifies the extension scope plus identical file count, mtime and size of every matched file — otherwise rejected |
+| `dlqq_remove_text_in_file` | `file_path`*, `search_text`*, `[mode]`, `[charset]`, `[start_line]`, `[end_line]` | Replace matched text with empty string; same read-before-modify rule as `dlqq_replace_text_in_file` |
 | `dlqq_delete_file` | `file_path`* | Confirmation dialog |
 | `dlqq_copy_file` | `source_path`*, `target_path`* | Overwrites target; creates directories |
 | `dlqq_move_file` | `source_path`*, `target_path`* | Overwrites target; creates directories |

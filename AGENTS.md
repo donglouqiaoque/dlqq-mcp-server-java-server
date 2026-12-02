@@ -141,7 +141,7 @@ java -jar dlqq_mcp_server.jar --transport http --port 49129 --path /mcp
 
 ### 版本
 
-- 版本号由 `pom.xml` 的 `<revision>`（当前 `v0.1.0-alpha.1`）控制，不再区分 debug / release，也没有 `config.properties`。
+- 版本号由 `pom.xml` 的 `<revision>`（当前 `v0.1.0-alpha.2`）控制，不再区分 debug / release，也没有 `config.properties`。
 - 构建时 Maven 会把版本与构建时间写入 JAR 清单。
 
 ### 脚本
@@ -214,10 +214,14 @@ src/main/resources/
 └── simplelogger.properties
 ```
 
-启动参数：`--transport http|stdio`、`--port N`（默认 49129）、`--path /mcp`、`--workspace <dir>`、
+启动参数：`--transport http|stdio`、`--port N`（默认 49129，合法 1-65535）、`--path /mcp`、`--workspace <dir>`、
 `--session-meta-key <key>`（默认 `dsh/sessionId`）、`--session-agent-meta-key <key>`（默认 `dsh/agentId`）、
 `--session-workspace-meta-key <key>`（默认 `dsh/workspace`）、`--session-idle-minutes <n>`（默认 30，`0` 不回收）；
 默认 stdio。
+**信息参数**：`-h`/`-help`/`--help` 打印完整用法后退出，`-v`/`-version`/`--version` 打印版本+构建时间+Java 版本后退出，
+两者都**不启动服务**、不创建 `.dlqq` 与 `default_workspace`、不写日志，退出码 0。
+**参数校验**：未知参数、缺少参数值或取值非法时**不启动服务**，打印错误原因与完整用法，退出码 2。
+校验（含帮助/版本）统一在 `MCPServerMain.parseAndValidateArgs` 中完成，位置在 `main` 最前、所有初始化之前。
 
 单进程多会话：请求通过 `params._meta` 携带会话/Agent 标识，工作区与配置按会话隔离；
 没有 `_meta` 的客户端统一使用默认会话（兼容旧客户端）。HTTP 的 `Mcp-Session-Id` 只用于协议与 SSE。
@@ -229,13 +233,29 @@ src/main/resources/
 新工作区首次使用即写入 chat，需先用权限工具提权；同一工作区多会话共用一份 settings。
 权限只能通过 `dlqq_workspace_permission_set` 修改（降权直行、提权弹带倒计时审批；`dlqq_set_mcp_properties` / `dlqq_reset_mcp_properties` 对 `permission.*`、`script.*`、`tool.policy.*`、`mcp.tools.*` 等保护属性直接拒绝且不进入审批）。
 工作区切换始终需要审批，设置失败保持当前工作区；同工作区直接返回。工具总超时=审批+运行，默认 50 秒，
-可由 `_meta["dlqq/toolTimeoutSeconds"]` 指定；超时立即关闭审批窗口并终止执行；`no_wait` 后台调用不受限。
+可由 `_meta["dlqq/toolTimeoutSeconds"]` 或参数 `tool_timeout_seconds` 指定；**构建/烧录类脚本工具
+（`dlqq_build_project`、`dlqq_rebuild_project`、`dlqq_chip_erase`、`dlqq_chip_download`、`dlqq_erase_download`、
+`dlqq_build_erase_download`、`dlqq_rebuild_erase_download`）默认总超时放宽到 300 秒**；
+**运行/调试类脚本工具（`dlqq_run_project`、`dlqq_debug_project`、`dlqq_build_run_project`、`dlqq_build_debug_project`、
+`dlqq_rebuild_run_project`、`dlqq_rebuild_debug_project`）默认以 `no_wait=true` 后台方式执行**，立即返回、不设总超时
+（显式传 `no_wait=false` 可强制前台执行）；超时立即关闭审批窗口并终止执行。
 `dlqq_overwrite_file` 例外：文件不存在时审批前直接报错（提示改用 `dlqq_create_file`）；目标不超过
 1 MiB / 20000 行且新旧内容行级相似度 ≥ 90%（改动行数 ≤ `max(3, 旧行数×10%)`）时降级为风险工具，
 否则保持高危；文件过大、无法读取/解码或 diff 失败时一律保持高危。
 `dlqq_replace_text_in_dir` 同样在审批前预检：它沿用最近一次相同目录/搜索文本的 `dlqq_search_text_in_dir`
 搜索记录来确定可替换的文件类型；没有搜索记录或文件类型超出范围时直接返回错误结果，
 **不弹审批窗**。因此调用前必须先执行一次相同参数的 `dlqq_search_text_in_dir`。
+**文本修改工具的读取前置校验**（三条规则）：
+①`dlqq_replace_text_in_file` / `dlqq_remove_text_in_file`：满足任一条即可修改——
+用 `dlqq_read_file` 读过整个文件，或用 `dlqq_search_text_in_file` 以**相同的 search_text 与 mode（正则/普通）**
+搜索过该文件且搜索后文件未被改动；`start_line`/`end_line` 只影响对比报告，不再是绕过读取校验的手段。
+②`dlqq_replace_text_in_dir` / `dlqq_remove_text_in_dir`：满足任一条即可修改——
+用 `dlqq_read_file` 读过目录下所有文件的全部内容，或用 `dlqq_search_text_in_dir` 以**相同的目录、search_text 与 mode**
+搜索过；校验时还会比对搜索时记录的扩展名范围，以及匹配扩展名的**文件数量、每个文件的修改时间与大小**
+必须与搜索时完全一致，任何新增/删除/改动都要求重新搜索。
+③其余文本修改工具（`dlqq_overwrite_file`、`dlqq_append_file`、`dlqq_create_file`、`dlqq_clear_file`、
+`dlqq_replace_lines_in_file`、`dlqq_remove_lines_in_file`、`dlqq_insert_text_in_file` 等）：
+必须先读到对应内容（按行读与按工具粒度判定），未读取则直接拒绝。
 工具执行结果由 `CallToolResult.resultCode` 判断，成功为 `SUCCESS`；失败/拒绝/取消/超时/参数错误/未找到
 分别使用 `FAILURE` / `DENIED` / `CANCELLED` / `TIMEOUT` / `INVALID_ARGUMENT` / `NOT_FOUND`，
 `isSuccess()` 只检查结果码，不再解析返回文本，也不使用文本前缀判断成败。
@@ -244,7 +264,7 @@ src/main/resources/
 （每次启动一个文件，文件名时间精确到毫秒）、`settings/<工作区hash>/settings.properties`；另有兜底工作区 `<jar 同级>/default_workspace/`。
 `.dlqq` 与 `default_workspace` 创建/写入失败时直接启动失败（弹窗 + stderr + 退出码）；不再往工作区写 `.dlqq`。
 `.dlqq` 创建后自动设置为 Windows 隐藏属性（dos:hidden）。
-`.dlqq` 内除当前工作区缓存目录内容外，AI 任何权限下都禁止读写；工作区不能位于 `.dlqq` 下。
+`.dlqq` 内仅两类内容对 AI 开放：当前工作区缓存目录内容（可读写）、`log/` 日志（仅白名单只读工具 `dlqq_read_file` / `dlqq_search_text_in_file` / `dlqq_search_text_in_dir` / `dlqq_search_file` / `dlqq_search_dir` / `dlqq_list_dir_files` / `dlqq_list_dir_tree` / `dlqq_read_bin_file` 可读，不可写）；其余（配置/数据/工作区映射）任何权限下都禁止读写；工作区不能位于 `.dlqq` 下。
 支持 MCP 2026-07-28+ 客户端的 `server/discover` 探测（返回兼容的 2025 系协议版本，客户端回落 initialize）；
 **JAR 替换监视（变相热加载）**：运行中每 **2 秒**比对内存 `BuildInfo.BUILD_TIME` 与 JAR 清单 `Build-Time`，
 不一致（或 JAR 修改时间/大小变化）即记录英文日志、弹出置顶提示窗，**拒绝新工具调用**；
@@ -252,8 +272,9 @@ src/main/resources/
 提示窗**至少保留 2 秒**；随后进程退出，客户端（DSH）自动重连并拉起新进程加载新 JAR。
 构建/替换 JAR 前仍建议先停止服务。
 
-服务端控制台：启动时（有图形环境）**默认隐藏到系统托盘**、不弹出窗口；**单击**托盘图标或托盘菜单
-"显示控制台"打开窗口。菜单栏显示中文名「鸫楼桥鹊MCP服务器控制台」（下拉含隐藏/退出），**中间显示「联系作者：
+服务端控制台：启动时（有图形环境）**HTTP 传输默认显示窗口**（用户双击启动器即可看到控制台），
+**stdio 传输默认隐藏到系统托盘**（由 AI 客户端拉起的子进程不弹窗）；**单击**托盘图标或托盘菜单
+"显示控制台"可重新打开窗口。菜单栏显示中文名「鸫楼桥鹊MCP服务器控制台」（下拉含隐藏/退出），**中间显示「联系作者：
 https://www.donglouqiaoque.com」并可点击打开默认浏览器**，右侧为刷新按钮（留右边距）；
 **表格上方为选项卡：`会话管理` / `配置` / `工具管理` / `BLE` / `UART` / `USB` / `WiFi` / `环境` / `版权鸣谢`**；外设无需单独窗口，所有设备都在对应选项卡
 内以设备列表 + 面板展示与管理（UART 按 COM、USB 按 `VID:PID:bus:address`、BLE 按 MAC、WiFi 按网卡/SSID）。
@@ -280,6 +301,10 @@ bleak 为 MIT 协议随包分发，不再提供安装/更新 BLE 依赖或重建
 提交后立即生效；仅**实际切换/修改**权限值或工作区路径才算一次操作，打开下拉框/目录选择框后以原值关闭不写配置、不更新时间；
 点击表格空白处取消选中；底部显示部署目录/运行时目录/日志文件/会话数与表格行数，长路径可横向滚动；
 点击关闭按钮重新隐藏到托盘，只有"退出服务器"才会终止 MCP 服务器进程。
+"退出服务器"的流程是**立即**移除托盘图标并关闭窗口（EDT 上只做这几步，不做任何设备清理），
+随后在独立线程里依次关闭 UART/USB/BLE 再 `System.exit(0)`；同时启动 **5 秒看门狗**线程，
+超时仍未结束就 `Runtime.halt(0)` 强制终止，**保证点了退出一定会结束进程**，
+不会被 `synchronized` 的设备 `closeAll()` 或 shutdown hook 卡住。
 
 ## 六、工具速查
 

@@ -86,7 +86,9 @@ import java.util.Set;
 /**
  * MCP 服务端控制台窗口。
  *
- * <p>服务启动时默认**隐藏到系统托盘**（不弹窗口）：**单击**托盘图标或托盘菜单"显示控制台"打开窗口。</p>
+ * <p>启动行为按传输方式区分：<b>HTTP 传输默认显示窗口</b>（用户双击启动器即可看到控制台）；
+ * <b>stdio 传输默认隐藏到系统托盘</b>（由 AI 客户端拉起的子进程不应弹窗）。
+ * 两种模式下都可通过托盘图标或菜单重新打开/隐藏窗口。</p>
  *
  * <p>窗口内直接以表格展示活跃会话；会话的"工作区""资源权限""操作权限"可在表格中**双击单元格直接编辑**，
  * 提交后立即生效。窗口底部显示部署目录、运行时目录、日志文件与活跃会话数（长路径可横向滚动查看）。</p>
@@ -113,6 +115,9 @@ public final class ServerConsoleWindow {
     private static final DateTimeFormatter CLOCK = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
     private static final int REFRESH_MILLIS = 2000;
 
+    /** 点"退出服务器"后，超过该毫秒数仍未结束就强制 halt，避免进程残留。 */
+    private static final int EXIT_WATCHDOG_MILLIS = 5000;
+
     private static ServerConsoleWindow instance;
 
     private final JFrame frame = new JFrame();
@@ -133,22 +138,29 @@ public final class ServerConsoleWindow {
     /**
      * 启动控制台（headless 时跳过）。
      *
-     * <p>默认隐藏到系统托盘、不弹出窗口；重复调用会显示已有窗口。</p>
+     * <p>HTTP 传输默认**显示窗口**（用户双击启动器时直接看到控制台）；
+     * stdio 传输默认**隐藏到系统托盘**（由 AI 客户端拉起的子进程不应弹窗）。
+     * 重复调用会显示已有窗口。</p>
+     *
+     * @param showWindow {@code true} 启动即显示窗口；{@code false} 只装托盘图标
      */
-    public static void start() {
+    public static void start(boolean showWindow) {
         if (GraphicsEnvironment.isHeadless()) {
             return;
         }
         SwingUtilities.invokeLater(() -> {
             if (instance == null) {
                 instance = new ServerConsoleWindow();
-                instance.startHidden();
+                if (showWindow) {
+                    instance.show();
+                } else {
+                    instance.startHidden();
+                }
             } else {
                 instance.showFromTray();
             }
         });
     }
-
     private void buildUi() {
         frame.setDefaultCloseOperation(WindowConstants.DO_NOTHING_ON_CLOSE);
         // 按要求删除系统标题栏中间的标题文字（窗口标题置空）
@@ -886,24 +898,64 @@ public final class ServerConsoleWindow {
         }
     }
 
-    /** 退出服务器：移除托盘图标、停止刷新、释放窗口并终止 MCP 服务器进程。 */
+    /**
+     * 退出服务器：立即移除托盘图标并关闭窗口，清理动作放到后台线程，
+     * 由看门狗保证进程在限定时间内必然结束。
+     *
+     * <p>不能直接在 EDT 里依次调用 {@code closeAll()}：这些方法是
+     * {@code synchronized static}，若某个工具线程正持锁做串口/USB 传输，
+     * EDT 会一直等锁，{@code System.exit(0)} 永远执行不到，进程就退不掉。</p>
+     */
     private void stopAndExit() {
-        try {
-            if (refreshTimer != null) {
-                refreshTimer.stop();
-            }
-            UartDevices.closeAll();
-            UsbDevices.closeAll();
-            BleDevices.stop();
-            disposeTrayMenu();
-            if (trayIcon != null) {
+        // 1. 立即可见的反馈：停止刷新、图标消失、窗口关闭
+        if (refreshTimer != null) {
+            refreshTimer.stop();
+        }
+        disposeTrayMenu();
+        if (trayIcon != null) {
+            try {
                 SystemTray.getSystemTray().remove(trayIcon);
-                trayIcon = null;
+            } catch (Throwable ignored) {
+                // 托盘图标可能已被系统回收，忽略即可
             }
-            frame.dispose();
-        } finally {
+            trayIcon = null;
+        }
+        frame.dispose();
+
+        // 2. 清理与退出放到独立线程，避免 EDT 被任何 close() 阻塞
+        Thread shutdown = new Thread(() -> {
+            try {
+                UartDevices.closeAll();
+            } catch (Throwable ignored) {
+                // 清理失败不影响退出
+            }
+            try {
+                UsbDevices.closeAll();
+            } catch (Throwable ignored) {
+                // 清理失败不影响退出
+            }
+            try {
+                BleDevices.stop();
+            } catch (Throwable ignored) {
+                // 清理失败不影响退出
+            }
             System.err.println("[ServerConsole] Exit requested, terminating MCP server process");
             System.exit(0);
-        }
+        }, "server-exit");
+        shutdown.setDaemon(false);
+        shutdown.start();
+
+        // 3. 看门狗：清理或 shutdown hook 卡住时强制结束进程
+        Thread watchdog = new Thread(() -> {
+            try {
+                Thread.sleep(EXIT_WATCHDOG_MILLIS);
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+            }
+            System.err.println("[ServerConsole] Forced exit after " + EXIT_WATCHDOG_MILLIS + " ms");
+            Runtime.getRuntime().halt(0);
+        }, "server-exit-watchdog");
+        watchdog.setDaemon(true);
+        watchdog.start();
     }
 }

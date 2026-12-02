@@ -27,6 +27,8 @@ import java.nio.charset.Charset;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.jar.Attributes;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.jar.JarFile;
 import java.util.jar.Manifest;
 
@@ -34,6 +36,13 @@ import java.util.jar.Manifest;
  * MCP服务器入口
  */
 public class MCPServerMain {
+
+    /** 参数解析结果：继续正常启动。 */
+    private static final int ARG_CONTINUE = -1;
+    /** 参数解析结果：已打印信息（帮助/版本），正常退出。 */
+    private static final int ARG_EXIT_OK = 0;
+    /** 参数解析结果：参数非法，已打印错误与用法。 */
+    private static final int ARG_EXIT_USAGE = 2;
 
     // Logger 在工作区确定后、日志目录创建完成后初始化
     private static Logger logger;
@@ -108,10 +117,14 @@ public class MCPServerMain {
     }
 
     public static void main(String[] args) {
-        // 解析命令行参数（--transport http|stdio, --port N, --path /mcp, --workspace <dir>,
-        // --session-meta-key <key>, --session-agent-meta-key <key>, --session-workspace-meta-key <key>,
-        // --session-idle-minutes <n>）
-        parseArgs(args);
+        // 先做参数校验与信息查询：任何未知参数或缺失值都直接报错并打印用法，不启动服务。
+        // 该步骤必须早于所有初始化，否则会创建 <jar 同级>/.dlqq 与 default_workspace。
+        int argResult = parseAndValidateArgs(args);
+        if (argResult != ARG_CONTINUE) {
+            System.out.flush();
+            System.exit(argResult);
+            return;
+        }
 
         // 初始化全局运行时目录：<jar 目录>/.dlqq 与 default_workspace（失败则启动失败并弹窗）
         RuntimeDirs.init();
@@ -163,8 +176,9 @@ public class MCPServerMain {
         try {
             startServer();
 
-            // 服务端控制台窗口：查看活跃会话、设置会话工作区与权限；关闭窗口即终止服务器进程
-            ServerConsoleWindow.start();
+            // 服务端控制台窗口：查看活跃会话、设置会话工作区与权限；关闭窗口即最小化到托盘
+            // HTTP：用户主动双击启动，默认显示窗口；stdio：由 AI 客户端拉起，默认隐藏到托盘
+            ServerConsoleWindow.start(httpMode);
 
             // 启动健康检查线程
             startHealthCheckThread();
@@ -194,70 +208,228 @@ public class MCPServerMain {
      *       --session-meta-key <key>, --session-agent-meta-key <key>,
      *       --session-workspace-meta-key <key>, --session-idle-minutes <n>
      */
-    private static void parseArgs(String[] args) {
+    private static int parseAndValidateArgs(String[] args) {
+        if (args == null || args.length == 0) {
+            return ARG_CONTINUE;
+        }
+        List<String> errors = new ArrayList<>();
+        boolean helpRequested = false;
+        boolean versionRequested = false;
         for (int i = 0; i < args.length; i++) {
-            switch (args[i]) {
-                case "--transport":
-                    if (i + 1 < args.length) {
-                        String t = args[++i].toLowerCase();
-                        httpMode = "http".equals(t);
-                        if (!"http".equals(t) && !"stdio".equals(t)) {
-                            logger.warn("[MCPServerMain] Unknown transport: {}, using default stdio", t);
-                            httpMode = false;
-                        }
-                    }
+            String arg = args[i] == null ? "" : args[i].trim();
+            switch (arg.toLowerCase()) {
+                case "-h":
+                case "-help":
+                case "--help":
+                case "-?":
+                case "/?":
+                case "/help":
+                    helpRequested = true;
                     break;
-                case "--port":
-                    if (i + 1 < args.length) {
-                        try {
-                            httpPort = Integer.parseInt(args[++i]);
-                        } catch (NumberFormatException e) {
-                            logger.warn("[MCPServerMain] Invalid port: {}, using default 49129", args[i]);
-                        }
-                    }
+                case "-v":
+                case "-version":
+                case "--version":
+                case "/version":
+                    versionRequested = true;
                     break;
-                case "--path":
-                    if (i + 1 < args.length) {
-                        httpPath = args[++i];
-                        if (!httpPath.startsWith("/")) {
-                            httpPath = "/" + httpPath;
-                        }
+                case "--transport": {
+                    String value = nextValue(args, ++i);
+                    if (value == null) {
+                        errors.add("--transport requires a value (stdio or http)");
+                        break;
                     }
-                    break;
-                case "--workspace":
-                    if (i + 1 < args.length) {
-                        workspacePath = args[++i];
+                    String t = value.toLowerCase();
+                    if (!"http".equals(t) && !"stdio".equals(t)) {
+                        errors.add("invalid --transport value: \"" + value + "\" (expected: stdio or http)");
+                        break;
                     }
+                    httpMode = "http".equals(t);
                     break;
-                case "--session-meta-key":
-                    if (i + 1 < args.length) {
-                        sessionMetaKey = args[++i];
+                }
+                case "--port": {
+                    String value = nextValue(args, ++i);
+                    if (value == null) {
+                        errors.add("--port requires a value");
+                        break;
                     }
-                    break;
-                case "--session-agent-meta-key":
-                    if (i + 1 < args.length) {
-                        sessionAgentMetaKey = args[++i];
+                    Integer port = parsePositiveInt(value);
+                    if (port == null || port > 65535) {
+                        errors.add("invalid --port value: \"" + value + "\" (expected: 1-65535)");
+                        break;
                     }
+                    httpPort = port;
                     break;
-                case "--session-workspace-meta-key":
-                    if (i + 1 < args.length) {
-                        sessionWorkspaceMetaKey = args[++i];
+                }
+                case "--path": {
+                    String value = nextValue(args, ++i);
+                    if (value == null) {
+                        errors.add("--path requires a value");
+                        break;
                     }
+                    httpPath = value.startsWith("/") ? value : "/" + value;
                     break;
-                case "--session-idle-minutes":
-                    if (i + 1 < args.length) {
-                        try {
-                            sessionIdleMinutes = Integer.parseInt(args[++i]);
-                        } catch (NumberFormatException e) {
-                            logger.warn("[MCPServerMain] Invalid session idle minutes: {}, using default 30", args[i]);
-                        }
+                }
+                case "--workspace": {
+                    String value = nextValue(args, ++i);
+                    if (value == null) {
+                        errors.add("--workspace requires a value");
+                        break;
                     }
+                    workspacePath = value;
                     break;
+                }
+                case "--session-meta-key": {
+                    String value = nextValue(args, ++i);
+                    if (value == null) {
+                        errors.add("--session-meta-key requires a value");
+                        break;
+                    }
+                    sessionMetaKey = value;
+                    break;
+                }
+                case "--session-agent-meta-key": {
+                    String value = nextValue(args, ++i);
+                    if (value == null) {
+                        errors.add("--session-agent-meta-key requires a value");
+                        break;
+                    }
+                    sessionAgentMetaKey = value;
+                    break;
+                }
+                case "--session-workspace-meta-key": {
+                    String value = nextValue(args, ++i);
+                    if (value == null) {
+                        errors.add("--session-workspace-meta-key requires a value");
+                        break;
+                    }
+                    sessionWorkspaceMetaKey = value;
+                    break;
+                }
+                case "--session-idle-minutes": {
+                    String value = nextValue(args, ++i);
+                    if (value == null) {
+                        errors.add("--session-idle-minutes requires a value");
+                        break;
+                    }
+                    Integer minutes = parseNonNegativeInt(value);
+                    if (minutes == null) {
+                        errors.add("invalid --session-idle-minutes value: \"" + value
+                                + "\" (expected: non-negative integer, 0 = never reclaim)");
+                        break;
+                    }
+                    sessionIdleMinutes = minutes;
+                    break;
+                }
                 default:
-                    // 忽略未知参数
+                    errors.add("unknown argument: \"" + arg + "\"");
                     break;
             }
         }
+
+        // 帮助优先；其次版本；最后才报参数错误（出错时同样打印用法）
+        if (helpRequested) {
+            printUsage();
+            return ARG_EXIT_OK;
+        }
+        if (versionRequested && errors.isEmpty()) {
+            printVersion();
+            return ARG_EXIT_OK;
+        }
+        if (!errors.isEmpty()) {
+            for (String error : errors) {
+                System.err.println("Error: " + error);
+            }
+            System.err.println();
+            System.err.flush();
+            printUsage();
+            return ARG_EXIT_USAGE;
+        }
+        return ARG_CONTINUE;
+    }
+
+    /** 取下一个参数值：不存在或为空时返回 null。 */
+    private static String nextValue(String[] args, int index) {
+        if (index >= args.length || args[index] == null) {
+            return null;
+        }
+        String value = args[index].trim();
+        return value.isEmpty() ? null : value;
+    }
+
+    /** 解析正整数；非法或小于 1 时返回 null。 */
+    private static Integer parsePositiveInt(String text) {
+        try {
+            int value = Integer.parseInt(text);
+            return value > 0 ? value : null;
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    /** 解析非负整数；非法或小于 0 时返回 null。 */
+    private static Integer parseNonNegativeInt(String text) {
+        try {
+            int value = Integer.parseInt(text);
+            return value >= 0 ? value : null;
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    /** 打印版本与构建时间。 */
+    private static void printVersion() {
+        System.out.println("dlqq-mcp-server " + resolveVersion());
+        System.out.println("Build time (UTC): " + BuildInfo.BUILD_TIME);
+        System.out.println("Java: " + System.getProperty("java.version")
+                + " (" + System.getProperty("java.vendor") + ")");
+        System.out.flush();
+    }
+
+    /** 打印完整用法说明。 */
+    private static void printUsage() {
+        System.out.println("dlqq-mcp-server " + resolveVersion());
+        System.out.println("Build time (UTC): " + BuildInfo.BUILD_TIME);
+        System.out.println();
+        System.out.println("Usage:");
+        System.out.println("  java -jar dlqq_mcp_server.jar [options]");
+        System.out.println();
+        System.out.println("Information (prints and exits, never starts the server):");
+        System.out.println("  -h, -help, --help              Show this help and exit");
+        System.out.println("  -v, -version, --version        Show version and build time, then exit");
+        System.out.println();
+        System.out.println("Transport:");
+        System.out.println("  --transport <stdio|http>       Transport type (default: stdio)");
+        System.out.println("  --port <n>                     HTTP port, 1-65535 (default: 49129)");
+        System.out.println("  --path <path>                  HTTP endpoint path (default: /mcp)");
+        System.out.println();
+        System.out.println("Workspace:");
+        System.out.println("  --workspace <dir>              Default workspace directory");
+        System.out.println("                                 (default: process working directory;");
+        System.out.println("                                  falls back to <jar dir>/default_workspace)");
+        System.out.println();
+        System.out.println("Session isolation:");
+        System.out.println("  --session-meta-key <key>           Session id key in params._meta");
+        System.out.println("                                     (default: dsh/sessionId)");
+        System.out.println("  --session-agent-meta-key <key>     Agent id key in params._meta");
+        System.out.println("                                     (default: dsh/agentId)");
+        System.out.println("  --session-workspace-meta-key <key> Workspace key in params._meta");
+        System.out.println("                                     (default: dsh/workspace)");
+        System.out.println("  --session-idle-minutes <n>         Idle session reclaim threshold in minutes;");
+        System.out.println("                                     0 disables reclaim (default: 30)");
+        System.out.println();
+        System.out.println("Examples:");
+        System.out.println("  java -jar dlqq_mcp_server.jar --help");
+        System.out.println("  java -jar dlqq_mcp_server.jar --version");
+        System.out.println("  java -jar dlqq_mcp_server.jar --transport http --port 49129 --path /mcp");
+        System.out.flush();
+    }
+
+    /** 解析版本号：优先取 JAR 清单的 Implementation-Version，取不到时返回 unknown。 */
+    private static String resolveVersion() {
+        String version = MCPServerMain.class.getPackage() == null
+                ? null
+                : MCPServerMain.class.getPackage().getImplementationVersion();
+        return (version == null || version.isEmpty()) ? "unknown" : version;
     }
 
     /**

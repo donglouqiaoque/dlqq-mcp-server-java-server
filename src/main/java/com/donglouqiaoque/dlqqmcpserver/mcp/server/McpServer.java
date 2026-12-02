@@ -577,7 +577,8 @@ public class McpServer {
         if (!(raw instanceof Map<?, ?>)) {
             return false;
         }
-        return isBackgroundCall((Map<String, Object>) raw);
+        String toolName = params.get("name") instanceof String s ? s : null;
+        return isBackgroundCall(toolName, (Map<String, Object>) raw);
     }
 
     /**
@@ -634,8 +635,8 @@ public class McpServer {
         }
 
         // 工具总超时 = 审批时间 + 运行时间，默认 50 秒；后台进程（no_wait）立即返回，不受限。
-        int timeoutSeconds = resolveToolTimeoutSeconds(params, arguments);
-        boolean background = isBackgroundCall(arguments);
+        int timeoutSeconds = resolveToolTimeoutSeconds(toolName, params, arguments);
+        boolean background = isBackgroundCall(toolName, arguments);
         ToolTimeoutContext.begin(timeoutSeconds);
         try {
             // 需要用户批准：弹出该工具专属审批窗口（内置窗口工具跳过，避免重复批准）
@@ -691,9 +692,14 @@ public class McpServer {
         }
     }
 
-    /** 解析本次工具调用超时秒数：params._meta["dlqq/toolTimeoutSeconds"] 优先，默认 50 秒。 */
+    /**
+     * 解析本次工具调用超时秒数：显式参数优先（{@code params._meta["dlqq/toolTimeoutSeconds"]}
+     * 或 {@code arguments.tool_timeout_seconds}），其次构建/烧录类工具的 300 秒默认值，
+     * 最后回落到全局默认 50 秒。
+     */
     @SuppressWarnings("unchecked")
-    private int resolveToolTimeoutSeconds(Map<String, Object> params, Map<String, Object> arguments) {
+    private int resolveToolTimeoutSeconds(String toolName, Map<String, Object> params,
+            Map<String, Object> arguments) {
         Object metaRaw = params.get("_meta");
         if (metaRaw instanceof Map<?, ?> meta) {
             Object value = ((Map<String, Object>) meta).get("dlqq/toolTimeoutSeconds");
@@ -707,6 +713,9 @@ public class McpServer {
             if (seconds != null) {
                 return seconds;
             }
+        }
+        if (ToolPolicy.isBuildTool(toolName)) {
+            return ToolPolicy.BUILD_TOOL_TIMEOUT_SECONDS;
         }
         return ToolTimeoutContext.defaultTimeoutSeconds();
     }
@@ -723,16 +732,24 @@ public class McpServer {
         }
     }
 
-    /** 后台进程类调用（no_wait=true）立即返回，不设总超时。 */
-    private boolean isBackgroundCall(Map<String, Object> arguments) {
-        if (arguments == null) {
-            return false;
+    /**
+     * 是否按后台方式执行（立即返回、不设总超时）。
+     *
+     * <p>规则：显式 {@code no_wait} 优先；未指定时，运行/调试类脚本工具
+     * （{@link ToolPolicy#isBackgroundDefaultTool}）默认视为后台调用——
+     * 这类脚本通常常驻运行，否则会一直占住调用直到超时。</p>
+     */
+    private boolean isBackgroundCall(String toolName, Map<String, Object> arguments) {
+        if (arguments != null) {
+            Object noWait = arguments.get("no_wait");
+            if (noWait instanceof Boolean b) {
+                return b;
+            }
+            if (noWait != null) {
+                return "true".equalsIgnoreCase(String.valueOf(noWait).trim());
+            }
         }
-        Object noWait = arguments.get("no_wait");
-        if (noWait instanceof Boolean b) {
-            return b;
-        }
-        return noWait != null && "true".equalsIgnoreCase(String.valueOf(noWait).trim());
+        return ToolPolicy.isBackgroundDefaultTool(toolName);
     }
 
     /** 校验工具参数：未知参数直接报错（在审批之前执行）。 */
@@ -746,7 +763,11 @@ public class McpServer {
         }
         Set<String> validParams = inputSchema.getProperties().keySet();
         for (String key : arguments.keySet()) {
-            if (!validParams.contains(key) && !"tool_timeout_seconds".equals(key)) {
+            // 通用参数：所有工具都可接受，不需要在各自的 schema 里声明
+            if ("tool_timeout_seconds".equals(key) || "no_wait".equals(key)) {
+                continue;
+            }
+            if (!validParams.contains(key)) {
                 return "未知参数 \"" + key + "\"（该工具支持的参数: "
                         + String.join(", ", validParams) + "）";
             }

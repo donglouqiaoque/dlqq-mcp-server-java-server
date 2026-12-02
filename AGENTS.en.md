@@ -140,7 +140,7 @@ Full examples are in the "8) Connect over HTTP (Streamable HTTP)" section of [RE
 
 ### Version
 
-- The version comes from `pom.xml` `<revision>` (currently `v0.1.0-alpha.1`); there is no debug/release split and no `config.properties`.
+- The version comes from `pom.xml` `<revision>` (currently `v0.1.0-alpha.2`); there is no debug/release split and no `config.properties`.
 - Maven writes the version and build time into the JAR manifest.
 
 ### Scripts
@@ -212,10 +212,17 @@ src/main/resources/
 └── simplelogger.properties
 ```
 
-Startup arguments: `--transport http|stdio`, `--port N` (default 49129), `--path /mcp`, `--workspace <dir>`,
+Startup arguments: `--transport http|stdio`, `--port N` (default 49129, valid 1-65535), `--path /mcp`, `--workspace <dir>`,
 `--session-meta-key <key>` (default `dsh/sessionId`), `--session-agent-meta-key <key>` (default `dsh/agentId`),
 `--session-workspace-meta-key <key>` (default `dsh/workspace`), `--session-idle-minutes <n>` (default 30,
 `0` disables); stdio is the default.
+**Information flags**: `-h`/`-help`/`--help` prints the full usage and exits; `-v`/`-version`/`--version` prints
+version + build time + Java version and exits. Neither **starts the server**, creates `.dlqq` / `default_workspace`,
+or writes a log file; exit code **0**.
+**Argument validation**: an unknown argument, a missing value or an invalid value makes the server **exit without
+starting**, printing the error and the full usage; exit code **2**.
+Validation (including help/version) lives in `MCPServerMain.parseAndValidateArgs`, placed first in `main`
+before any initialization.
 
 Multi-session in one process: requests carry a session/agent identity in `params._meta`; the
 workspace and settings are isolated per session. Clients without `_meta` share the default
@@ -233,8 +240,13 @@ reject protected keys (`permission.*`, `script.*`, `tool.policy.*`, `mcp.tools.*
 Workspace switching always
 requires approval, a failed set keeps the current workspace, and the same workspace returns
 immediately. The tool total timeout = approval + execution, default 50 s, overridable with
-`_meta["dlqq/toolTimeoutSeconds"]`; on timeout the approval window closes and execution is
-aborted; `no_wait` background calls are unbounded.
+`_meta["dlqq/toolTimeoutSeconds"]` or the `tool_timeout_seconds` argument; **build/flash script tools
+(`dlqq_build_project`, `dlqq_rebuild_project`, `dlqq_chip_erase`, `dlqq_chip_download`, `dlqq_erase_download`,
+`dlqq_build_erase_download`, `dlqq_rebuild_erase_download`) default to a 300 s total timeout**;
+**run/debug script tools (`dlqq_run_project`, `dlqq_debug_project`, `dlqq_build_run_project`,
+`dlqq_build_debug_project`, `dlqq_rebuild_run_project`, `dlqq_rebuild_debug_project`) default to
+`no_wait=true` background execution** (they return immediately with no total timeout; pass an explicit
+`no_wait=false` to force foreground). On timeout the approval window closes and execution is aborted.
 `dlqq_overwrite_file` is special: a missing target fails before approval with a `dlqq_create_file` hint;
 when the target is at most 1 MiB / 20,000 lines and line-level similarity is >= 90% (changed lines
 <= `max(3, old lines x 10%)`), the tool is downgraded to risky; otherwise it stays high-risk.
@@ -243,6 +255,19 @@ Oversized, undecodable or diff-failed cases always remain high-risk.
 recent `dlqq_search_text_in_dir` call with the same directory and search text. When no search was recorded, or the
 requested file types exceed that scope, the call fails immediately with an error result and **no approval prompt is shown**.
 Always run `dlqq_search_text_in_dir` with the same arguments first.
+**Read-before-modify rules for text-writing tools** (three rules):
+(1) `dlqq_replace_text_in_file` / `dlqq_remove_text_in_file`: either condition is enough —
+the whole file was read with `dlqq_read_file`, **or** the file was searched with `dlqq_search_text_in_file` using the
+**same search_text and mode (regex/plain)** and the file has not changed since. `start_line`/`end_line` only affect the
+diff report and are no longer a way to bypass the read check.
+(2) `dlqq_replace_text_in_dir` / `dlqq_remove_text_in_dir`: either condition is enough —
+every file under the directory was fully read with `dlqq_read_file`, **or** the directory was searched with
+`dlqq_search_text_in_dir` using the **same directory, search_text and mode**. The check also compares the recorded
+extension scope and requires the **file count and each matching file's last-modified time and size** to be identical to
+the search snapshot; any added, deleted or modified file forces a fresh search.
+(3) All other text-writing tools (`dlqq_overwrite_file`, `dlqq_append_file`, `dlqq_create_file`, `dlqq_clear_file`,
+`dlqq_replace_lines_in_file`, `dlqq_remove_lines_in_file`, `dlqq_insert_text_in_file`, etc.) must have the target content
+read first (per-tool granularity); otherwise the call is rejected.
 Tool outcomes are determined by `CallToolResult.resultCode`: success is `SUCCESS`; failures use
 `FAILURE` / `DENIED` / `CANCELLED` / `TIMEOUT` / `INVALID_ARGUMENT` / `NOT_FOUND`. `isSuccess()` checks only the
 result code and never parses response text or prefixes.
@@ -251,10 +276,13 @@ Runtime directories (single global location, created on first start): under
 `<jar dir>/.dlqq/` — `workspace_config.json` (path -> hash), `cache/<workspace hash>` (cache; workspace level only, no per-session split), `data/` (shared BLE scripts/icons), `log/{stdio,http}/<startup time>.log` (one file per
 start, millisecond-precise timestamp) and `settings/<workspace hash>/settings.properties`; plus the fallback workspace
 `<jar dir>/default_workspace/`. If `.dlqq` or `default_workspace` cannot be created or written,
-startup fails (dialog + stderr + exit code) and no `.dlqq` is written into workspaces. AI can never
-read or write `.dlqq` at any permission level except the content of the current workspace cache
-directory; a workspace must never be located under `.dlqq`. The `.dlqq` directory is marked hidden
-(dos:hidden) on Windows after it is created.
+startup fails (dialog + stderr + exit code) and no `.dlqq` is written into workspaces. Only two kinds of
+content under `.dlqq` are open to AI: the current workspace cache directory (read/write) and the `log/`
+directory (read-only, and only via the whitelisted read tools `dlqq_read_file`, `dlqq_search_text_in_file`,
+`dlqq_search_text_in_dir`, `dlqq_search_file`, `dlqq_search_dir`, `dlqq_list_dir_files`,
+`dlqq_list_dir_tree` and `dlqq_read_bin_file`; writes are always denied). Everything else
+(settings/data/workspace mapping) is denied at every permission level; a workspace must never be
+located under `.dlqq`. The `.dlqq` directory is marked hidden (dos:hidden) on Windows after it is created.
 client falls back to `initialize`); **JAR replacement watcher (poor-man's hot reload)**: every **2 seconds** the
 running process compares the in-memory `BuildInfo.BUILD_TIME` with the JAR manifest `Build-Time`; on mismatch (or file
 mtime/size change) it logs an English error, shows a topmost notice dialog and **rejects new tool calls**; foreground
@@ -263,8 +291,10 @@ end with the process**, and the notice dialog stays visible for **at least 2 s**
 client auto-reconnects and starts a fresh process with the new JAR. Stopping the server before rebuilding is still
 recommended.
 
-Server console: on startup (with a graphical environment) it **starts hidden in the system tray** with no
-window; **single-click** the tray icon or use the tray menu "Show console" to open it. The menu bar shows the Chinese
+Server console: on startup (with a graphical environment) **the HTTP transport shows the window by default**
+(the user double-clicked the launcher and expects to see the console) while **the stdio transport stays hidden in
+the system tray** (the process is spawned by an AI client and must not pop up a window). **Single-click** the tray
+icon or use the tray menu "Show console" to reopen the window. The menu bar shows the Chinese
 app name "鸫楼桥鹊MCP服务器控制台" (dropdown: hide/exit) with "联系作者：https://www.donglouqiaoque.com" in its
 centre (clickable, opens the default browser) and a Refresh button on its right (small right margin); the
 **tabs `Sessions` / `Config` / `Tool Management` / `BLE` / `UART` / `USB` / `WiFi` / `Environment` / `Credits` sit above the table**; peripherals no longer open separate
@@ -305,7 +335,10 @@ operation, while opening the dropdown/picker and closing it with the original va
 timestamps; clicking an empty table area clears the selection. The bottom area shows deploy dir,
 runtime dir, log file, session count and row count (long paths scroll horizontally). Closing the window hides it again;
 only "Exit server" terminates the MCP server process.
-
+"Exit server" first **immediately** removes the tray icon and disposes the window (the EDT does nothing else, no device
+cleanup), then closes UART/USB/BLE and calls `System.exit(0)` on a separate thread. A **5-second watchdog** thread is
+started at the same time and calls `Runtime.halt(0)` if the process is still alive, so **clicking Exit always ends the
+process** — it cannot be blocked by a `synchronized` device `closeAll()` or by a shutdown hook.
 ## 6. Tool overview
 
 **144** tools in total. Implementations live in `mcp/tools/`; parameters are documented in [README.en.md](README.en.md).

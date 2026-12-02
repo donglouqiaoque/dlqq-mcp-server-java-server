@@ -2,6 +2,7 @@ package com.donglouqiaoque.dlqqmcpserver.mcp.policy;
 
 import com.donglouqiaoque.dlqqmcpserver.mcp.protocol.ToolResultException;
 import com.donglouqiaoque.dlqqmcpserver.mcp.tools.FileTools;
+import com.donglouqiaoque.dlqqmcpserver.utils.RuntimeDirs;
 import com.donglouqiaoque.dlqqmcpserver.utils.SessionScope;
 import com.donglouqiaoque.dlqqmcpserver.utils.Workspace;
 
@@ -93,6 +94,34 @@ public final class ToolPolicy {
             "dlqq_clear_powershell_list",
             "dlqq_clear_pwsh_list");
 
+    /**
+     * 构建/烧录类脚本工具：耗时不可控（编译、擦除、下载固件可能远超 50 秒），
+     * 默认总超时放宽到 {@link #BUILD_TOOL_TIMEOUT_SECONDS}（300 秒）。
+     */
+    private static final Set<String> BUILD_TOOLS = Set.of(
+            "dlqq_build_project",
+            "dlqq_rebuild_project",
+            "dlqq_chip_erase",
+            "dlqq_chip_download",
+            "dlqq_erase_download",
+            "dlqq_build_erase_download",
+            "dlqq_rebuild_erase_download");
+
+    /**
+     * 运行/调试类脚本工具：脚本通常常驻（启动服务、挂调试器），
+     * 默认以 {@code no_wait=true} 后台方式执行，立即返回、不设总超时。
+     */
+    private static final Set<String> BACKGROUND_DEFAULT_TOOLS = Set.of(
+            "dlqq_run_project",
+            "dlqq_debug_project",
+            "dlqq_build_run_project",
+            "dlqq_build_debug_project",
+            "dlqq_rebuild_run_project",
+            "dlqq_rebuild_debug_project");
+
+    /** 构建/烧录类工具的默认总超时（秒）。 */
+    public static final int BUILD_TOOL_TIMEOUT_SECONDS = 300;
+
     private static final Map<String, Risk[]> RISKS = new HashMap<>();
     private static final Map<String, Visibility> VISIBILITY = new HashMap<>();
 
@@ -149,9 +178,9 @@ public final class ToolPolicy {
         }
         PolicyEntry effectivePolicy = policyFor(toolName);
         Risk[] risk = new Risk[] {effectivePolicy.resourceRisk(), effectivePolicy.peripheralRisk()};
-        // .dlqq 目录（配置/日志/缓存/数据）对 AI 一律封闭；仅当前会话缓存目录内的内容允许读写
+        // .dlqq 目录（配置/缓存/数据）对 AI 封闭；仅当前会话缓存目录内容可读写，log 目录仅白名单工具可读
         if (!MANAGEMENT_TOOLS.contains(toolName)) {
-            Result dlqq = decideDlqqAccess(arguments);
+            Result dlqq = decideDlqqAccess(toolName, arguments);
             if (dlqq != null) {
                 return dlqq;
             }
@@ -441,24 +470,60 @@ public final class ToolPolicy {
         return isInsideWorkspace(arguments);
     }
 
+    /** 是否为构建/烧录类脚本工具（默认总超时放宽到 300 秒）。 */
+    public static boolean isBuildTool(String toolName) {
+        return toolName != null && BUILD_TOOLS.contains(toolName);
+    }
+
+    /** 是否为运行/调试类脚本工具（默认以 no_wait 后台方式执行）。 */
+    public static boolean isBackgroundDefaultTool(String toolName) {
+        return toolName != null && BACKGROUND_DEFAULT_TOOLS.contains(toolName);
+    }
+
+    /**
+     * 允许只读访问 {@code .dlqq/log} 的工具白名单；其余工具一律禁止访问 log 目录。
+     * 日志由服务端写入，AI 只允许读，不允许改。
+     */
+    private static final Set<String> LOG_READ_TOOLS = Set.of(
+            "dlqq_read_file",
+            "dlqq_search_text_in_file",
+            "dlqq_search_text_in_dir",
+            "dlqq_search_file",
+            "dlqq_search_dir",
+            "dlqq_list_dir_files",
+            "dlqq_list_dir_tree",
+            "dlqq_read_bin_file");
+
     /**
      * 判定本次调用涉及的 .dlqq 路径：没有任何 .dlqq 路径时返回 null（继续常规权限判定）；
-     * 全部位于当前工作区缓存目录内容内时直接允许；其余情况拒绝。
+     * 全部位于当前工作区缓存目录内容内时直接允许；log 目录仅允许白名单工具只读访问；其余情况拒绝。
      */
-    private static Result decideDlqqAccess(Map<String, Object> arguments) {
+    private static Result decideDlqqAccess(String toolName, Map<String, Object> arguments) {
         List<Path> touched = new ArrayList<>();
         collectTouchedPaths(arguments, touched);
         boolean anyDlqq = false;
         Path cacheDir = currentCacheDirOrNull();
+        Path logRoot = RuntimeDirs.getLogRoot().toAbsolutePath().normalize();
+        boolean logReadAllowed = LOG_READ_TOOLS.contains(toolName);
         for (Path path : touched) {
             if (!Workspace.touchesDlqq(path)) {
                 continue;
             }
             anyDlqq = true;
+            Path normalized = path.toAbsolutePath().normalize();
+            // 日志目录：仅只读工具可访问，且不允许指向 log 根节点本身
+            if (normalized.startsWith(logRoot)) {
+                if (!logReadAllowed) {
+                    return Result.deny(DLQQ_DENY_MESSAGE);
+                }
+                if (normalized.equals(logRoot)) {
+                    return Result.deny("禁止访问 log 根目录节点（可指定具体子目录或日志文件）");
+                }
+                continue;
+            }
             if (cacheDir == null) {
                 return Result.deny(DLQQ_DENY_MESSAGE);
             }
-            Path normalized = path.toAbsolutePath().normalize();
             if (normalized.equals(cacheDir) || cacheDir.startsWith(normalized)) {
                 return Result.deny("禁止修改缓存目录节点（只能读写当前工作区缓存目录内的内容）");
             }
@@ -470,7 +535,12 @@ public final class ToolPolicy {
             return null;
         }
         for (Path path : touched) {
-            if (!path.toAbsolutePath().normalize().startsWith(cacheDir)) {
+            Path normalized = path.toAbsolutePath().normalize();
+            if (normalized.startsWith(logRoot)) {
+                // 日志目录只读放行：交由常规权限判定（不视为写入工作区内容）
+                return null;
+            }
+            if (cacheDir == null || !normalized.startsWith(cacheDir)) {
                 // 混合路径（如缓存目录内文件移动到工作区）：交由常规权限判定
                 return null;
             }

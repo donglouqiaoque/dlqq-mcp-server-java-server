@@ -52,11 +52,39 @@ public class FileTools {
     // key: 文件绝对路径, value: 是否包含BOM（\uFEFF）
     private static final Map<String, Boolean> fileBomTracker = new ConcurrentHashMap<>();
 
-    // 目录搜索记录：记录目录搜索时使用的文件扩展名
-    // key: "会话ID|目录路径|搜索模式|是否正则"，value: 搜索时使用的文件扩展名列表
+    // 目录搜索记录：记录目录搜索时使用的文件扩展名 + 被扫描文件的快照
+    // key: "会话ID|目录路径|搜索模式|是否正则"，value: 扩展名列表 + 文件快照
     // 按会话隔离：搜索记录代表「某个会话搜过什么」这一行为，
     // 不能被其它会话复用（否则 A 会话搜过的结果会让 B 会话跳过"先搜索"的约束）。
-    private static final Map<String, List<String>> dirSearchTracker = new ConcurrentHashMap<>();
+    private static final Map<String, DirSearchRecord> dirSearchTracker = new ConcurrentHashMap<>();
+
+    // 文件搜索记录：记录单个文件被文本搜索命中时的快照
+    // key: "会话ID|文件路径|搜索模式|是否正则"，value: 文件快照（修改时间 + 大小）
+    // 用于放行「先 search_text_in_file、再用相同搜索内容 replace_text_in_file」的场景。
+    private static final Map<String, FileSnapshot> fileSearchTracker = new ConcurrentHashMap<>();
+
+    /** 文件快照：修改时间（毫秒）与大小（字节），用于判断搜索后文件是否被改动。 */
+    private record FileSnapshot(long modifiedMillis, long size) {
+        static FileSnapshot of(Path path) {
+            try {
+                if (path == null || !Files.isRegularFile(path)) {
+                    return null;
+                }
+                return new FileSnapshot(
+                        Files.getLastModifiedTime(path).toMillis(),
+                        Files.size(path));
+            } catch (IOException e) {
+                return null;
+            }
+        }
+    }
+
+    /**
+     * 目录搜索记录：搜索时允许的扩展名，以及当时扫描到的每个文件（绝对路径）的快照。
+     * 替换前要求「扩展名子集 + 文件集合/数量/修改时间/大小完全一致」，防止搜索后目录被改动。
+     */
+    private record DirSearchRecord(List<String> extensions, Map<String, FileSnapshot> fileSnapshots) {
+    }
 
     /**
      * 最近一次目录搜索的统计信息（扫描文件数、读取失败文件）。
@@ -102,6 +130,8 @@ public class FileTools {
         boolean useRegex = "regex".equalsIgnoreCase(mode == null ? "text" : mode);
         List<String> extensions = resolveReplaceExtensions(arguments.get("file_extensions"));
         checkReplaceExtensions(dirPath, searchText, useRegex, extensions);
+        // 预检目录快照：搜索后目录若被改动，审批前直接失败
+        checkDirSearchSnapshot(dirPath, searchText, useRegex, extensions);
     }
 
     /** 预检用：与 replaceTextInDir 保持一致的扩展名解析规则。 */
@@ -2101,7 +2131,10 @@ public class FileTools {
 
         // ========== 读取验证 ==========
         // 检查文件是否被修改过
-        if (isFileModified(filePath)) {
+        // 放行条件一：此前用相同的 search_text + mode 搜索过该文件，且搜索后文件未被改动。
+        // 这种情况下无需再用 read_file 读整个文件（搜索已确认要替换的内容确实存在）。
+        boolean searchedOk = searchedWithSamePattern(path, searchText, useRegex);
+        if (!searchedOk && isFileModified(filePath)) {
             return denied("操作被拒绝：请先读取文件或检查输入内容");
         }
 
@@ -2126,8 +2159,10 @@ public class FileTools {
             }
         }
 
-        // 检查是否已读取指定行范围
-        List<Integer> unreadLines = checkUnreadLines(filePath, checkStartLine, checkEndLine);
+        // 检查是否已读取指定行范围（已用相同搜索内容搜索过时跳过行级校验）
+        List<Integer> unreadLines = searchedOk
+                ? new ArrayList<>()
+                : checkUnreadLines(filePath, checkStartLine, checkEndLine);
         if (!unreadLines.isEmpty()) {
             StringBuilder errorMsg = new StringBuilder();
             if (isRangeMode) {
@@ -3065,6 +3100,8 @@ public class FileTools {
         // 收集读取失败的文件，避免"搜不到内容却毫无提示"
         final List<String> failedFiles = Collections.synchronizedList(new ArrayList<>());
         final int[] scanned = new int[] {0};
+        // 收集本次实际扫描到的文件快照（绝对路径 -> 修改时间/大小），替换前据此判断目录是否被改动
+        final Map<String, FileSnapshot> scannedSnapshots = new ConcurrentHashMap<>();
 
         try (var paths = Files.walk(path)) {
             paths.filter(Files::isRegularFile)
@@ -3080,8 +3117,13 @@ public class FileTools {
                 .limit(maxFiles > 0 ? maxFiles : Long.MAX_VALUE)
                 .forEach(p -> {
                     scanned[0]++;
+                    FileSnapshot snapshot = FileSnapshot.of(p);
+                    if (snapshot != null) {
+                        scannedSnapshots.put(p.toAbsolutePath().normalize().toString(), snapshot);
+                    }
                     try {
                         searchInFile(p, finalRegex, finalSearchPattern, useRegex, ignoreCase, finalResults);
+                        recordFileSearch(p, pattern, useRegex);
                     } catch (IOException | RuntimeException e) {
                         if (failedFiles.size() < 5) {
                             failedFiles.add(p.getFileName() + " (" + e.getClass().getSimpleName() + ")");
@@ -3091,7 +3133,7 @@ public class FileTools {
         }
 
         // 记录搜索使用的文件扩展名，用于后续替换验证
-        recordDirSearch(searchPath, pattern, useRegex, textExtensions);
+        recordDirSearch(searchPath, pattern, useRegex, textExtensions, scannedSnapshots);
 
         // 把扫描统计与失败文件挂到结果上（通过特殊提示项传递，避免改签名）
         LAST_SEARCH_STATS.set("扫描 " + scanned[0] + " 个文件"
@@ -3108,13 +3150,14 @@ public class FileTools {
      * @param useRegex 是否使用正则
      * @param extensions 文件扩展名列表
      */
-    private static void recordDirSearch(String dirPath, String pattern, boolean useRegex, List<String> extensions) {
+    private static void recordDirSearch(String dirPath, String pattern, boolean useRegex,
+                                        List<String> extensions, Map<String, FileSnapshot> fileSnapshots) {
         String key = dirSearchKey(dirPath, pattern, useRegex);
         // 保存扩展名（统一小写，不带点）
         List<String> normalizedExts = extensions.stream()
             .map(ext -> ext.toLowerCase().startsWith(".") ? ext.toLowerCase().substring(1) : ext.toLowerCase())
             .collect(Collectors.toList());
-        dirSearchTracker.put(key, normalizedExts);
+        dirSearchTracker.put(key, new DirSearchRecord(normalizedExts, fileSnapshots));
     }
 
     /**
@@ -3124,7 +3167,8 @@ public class FileTools {
     private static void checkReplaceExtensions(String dirPath, String searchPattern, boolean useRegex,
                                                List<String> replaceExtensions) {
         String key = dirSearchKey(dirPath, searchPattern, useRegex);
-        List<String> searchExts = dirSearchTracker.get(key);
+        DirSearchRecord record = dirSearchTracker.get(key);
+        List<String> searchExts = record == null ? null : record.extensions();
 
         if (searchExts == null || searchExts.isEmpty()) {
             throw new ToolResultException(ResultCode.DENIED,
@@ -3155,11 +3199,130 @@ public class FileTools {
     }
 
     /**
+     * 校验目录内容自搜索后未被改动。
+     *
+     * <p>规则：把「当前目录中匹配相同扩展名的文件集合」与「搜索时记录的文件快照」逐项比对，
+     * 文件数量、每个文件的修改时间与大小都必须一致，否则要求重新搜索。
+     * 这样可避免「搜索后目录被新增/删除/改写，却仍按旧搜索结果批量替换」。</p>
+     */
+    private static void checkDirSearchSnapshot(String dirPath, String searchPattern, boolean useRegex,
+                                               List<String> extensions) {
+        String key = dirSearchKey(dirPath, searchPattern, useRegex);
+        DirSearchRecord record = dirSearchTracker.get(key);
+        if (record == null || record.fileSnapshots() == null) {
+            throw new ToolResultException(ResultCode.DENIED,
+                    "未找到对应的搜索记录。请先使用 dlqq_search_text_in_dir 进行搜索，然后再执行替换操作。");
+        }
+
+        Map<String, FileSnapshot> expected = record.fileSnapshots();
+        Map<String, FileSnapshot> current = scanMatchedFileSnapshots(dirPath, extensions);
+
+        if (current.size() != expected.size()) {
+            throw new ToolResultException(ResultCode.DENIED,
+                    "目录内容自搜索后已发生变化：文件数量不一致。\n"
+                            + "搜索时扫描到 " + expected.size() + " 个匹配文件，当前目录有 "
+                            + current.size() + " 个。\n"
+                            + "请重新执行 dlqq_search_text_in_dir 后再替换。");
+        }
+
+        List<String> changed = new ArrayList<>();
+        for (Map.Entry<String, FileSnapshot> entry : expected.entrySet()) {
+            FileSnapshot now = current.get(entry.getKey());
+            if (now == null) {
+                changed.add(entry.getKey() + "（已不存在）");
+            } else if (!now.equals(entry.getValue())) {
+                changed.add(entry.getKey() + "（已被修改）");
+            }
+        }
+
+        if (!changed.isEmpty()) {
+            StringBuilder message = new StringBuilder();
+            message.append("目录内容自搜索后已发生变化，请重新执行 dlqq_search_text_in_dir 后再替换：\n");
+            int showCount = Math.min(changed.size(), 10);
+            for (int i = 0; i < showCount; i++) {
+                message.append("  - ").append(changed.get(i)).append("\n");
+            }
+            if (changed.size() > showCount) {
+                message.append("  ... 还有 ").append(changed.size() - showCount).append(" 个文件\n");
+            }
+            throw new ToolResultException(ResultCode.DENIED, message.toString());
+        }
+    }
+
+    /**
+     * 扫描目录中匹配指定扩展名的文件快照（与目录替换的文件筛选规则保持一致）。
+     * 键为文件绝对路径。
+     */
+    private static Map<String, FileSnapshot> scanMatchedFileSnapshots(String dirPath, List<String> extensions) {
+        Map<String, FileSnapshot> snapshots = new LinkedHashMap<>();
+        Path root = Workspace.resolve(dirPath);
+        if (!Files.isDirectory(root)) {
+            return snapshots;
+        }
+        List<String> normalizedExts = extensions.stream()
+                .map(ext -> ext.toLowerCase().startsWith(".") ? ext.toLowerCase().substring(1) : ext.toLowerCase())
+                .collect(Collectors.toList());
+        try (var stream = Files.walk(root)) {
+            stream.filter(Files::isRegularFile).forEach(p -> {
+                String fileName = p.getFileName().toString().toLowerCase();
+                int dotIndex = fileName.lastIndexOf('.');
+                if (dotIndex <= 0) {
+                    return;
+                }
+                String ext = fileName.substring(dotIndex + 1);
+                if (!normalizedExts.contains(ext)) {
+                    return;
+                }
+                FileSnapshot snapshot = FileSnapshot.of(p);
+                if (snapshot != null) {
+                    snapshots.put(p.toAbsolutePath().normalize().toString(), snapshot);
+                }
+            });
+        } catch (IOException e) {
+            // 目录遍历失败时返回已收集部分，由调用方按数量/快照差异给出提示
+        }
+        return snapshots;
+    }
+
+    /**
      * 构造目录搜索记录的 key（含会话标识，实现按会话隔离）。
      */
     private static String dirSearchKey(String dirPath, String pattern, boolean useRegex) {
         return SessionScope.currentSessionId() + "|" + FileUtils.normalizePath(dirPath)
                 + "|" + pattern + "|" + useRegex;
+    }
+
+    /**
+     * 记录单个文件的文本搜索（文件路径 + 搜索模式 + 是否正则 → 文件快照）。
+     * 后续 replace_text_in_file 用相同搜索内容操作该文件时，可据此放行。
+     */
+    private static void recordFileSearch(Path file, String pattern, boolean useRegex) {
+        FileSnapshot snapshot = FileSnapshot.of(file);
+        if (snapshot == null) {
+            return;
+        }
+        fileSearchTracker.put(fileSearchKey(file.toString(), pattern, useRegex), snapshot);
+    }
+
+    /** 构造文件搜索记录的 key（含会话标识）。 */
+    private static String fileSearchKey(String filePath, String pattern, boolean useRegex) {
+        return SessionScope.currentSessionId() + "|" + FileUtils.normalizePath(filePath)
+                + "|" + pattern + "|" + useRegex;
+    }
+
+    /**
+     * 判定「该文件是否用相同的搜索内容搜索过，且搜索后未被改动」。
+     *
+     * <p>用于放行「先 dlqq_search_text_in_file、再用相同 search_text/mode 调
+     * dlqq_replace_text_in_file」的场景，此时无需再用 read_file 读整个文件。</p>
+     */
+    private static boolean searchedWithSamePattern(Path file, String pattern, boolean useRegex) {
+        FileSnapshot searched = fileSearchTracker.get(fileSearchKey(file.toString(), pattern, useRegex));
+        if (searched == null) {
+            return false;
+        }
+        FileSnapshot current = FileSnapshot.of(file);
+        return current != null && current.equals(searched);
     }
 
     /**
@@ -3204,6 +3367,8 @@ public class FileTools {
 
         // 搜索文件
         searchInFile(path, regex, searchPattern, useRegex, ignoreCase, results);
+        // 记录本次文件搜索：后续 replace_text_in_file 用相同 search_text/mode 时可直接放行
+        recordFileSearch(path, pattern, useRegex);
         LAST_SEARCH_STATS.set("扫描单个文件 " + path.getFileName()
                 + (results.isEmpty() ? "，未命中" : ""));
         return results;
@@ -3384,6 +3549,8 @@ public class FileTools {
 
         // 验证替换时的文件扩展名是否在搜索记录的范围内（搜索时使用相同的搜索文本和正则设置）
         checkReplaceExtensions(dirPath, searchText, useRegex, extensions);
+        // 校验目录内容自搜索后未被改动：匹配文件数量、每个文件的修改时间与大小都必须一致
+        checkDirSearchSnapshot(dirPath, searchText, useRegex, extensions);
 
         int max = (maxFiles != null && maxFiles > 0) ? maxFiles : 100;
 

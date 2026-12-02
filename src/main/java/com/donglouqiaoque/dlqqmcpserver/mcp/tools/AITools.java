@@ -521,8 +521,10 @@ public class AITools {
 
         Map<String, Object> expectedProp = new HashMap<>();
         expectedProp.put("type", "string");
-        expectedProp.put("description", "校验用（可选，强烈建议）：目标行当前应有的内容。"
-            + "与实际内容不一致时拒绝修改，并在错误里回显实际内容，可避免按行号改错位置");
+        expectedProp.put("description", "校验用（可选，强烈建议）：目标行当前应有的原始文本。"
+            + "必须不含行号前缀，原文可用 dlqq_read_file 的 raw=true 获取；"
+            + "与实际内容不一致时拒绝修改，并在错误里回显实际内容，可避免按行号改错位置。"
+            + "比对时仅忽略末尾换行符差异，内部换行与缩进严格比对");
         properties.put("expected_text", expectedProp);
 
         Map<String, Object> dryRunProp = new HashMap<>();
@@ -534,7 +536,7 @@ public class AITools {
 
         server.addTool("dlqq_replace_lines_in_file",
             "将文件中指定行范围的内容替换为新内容（包含起始行和结束行）。支持多行替换。支持指定字符集编码（默认UTF-8）。注意：end_line为-1表示到文件末尾，行号超出范围会自动修正。"
-            + "建议同时传 expected_text 做保护，dry_run=true 可先预览。",
+            + "建议同时传 expected_text 做保护（必须是不含行号前缀的原始文本，用 dlqq_read_file 的 raw=true 获取），dry_run=true 可先预览。",
             inputSchema,
             arguments -> {
                 String filePath = (String) arguments.get("file_path");
@@ -557,34 +559,31 @@ public class AITools {
                 }
 
                 boolean dryRun = parseBoolean(arguments.get("dry_run"), false);
-                // expected_text 校验：确认目标行当前内容与预期一致，避免按行号改错位置
+                // expected_text 校验：确认目标行当前内容与预期一致，避免按行号改错位置。
+                // 必须传入原始文本（不含行号前缀），原始内容用 dlqq_read_file 的 raw=true 获取。
+                // 比对时只忽略末尾换行符差异，内部换行、缩进、空白行均严格比对。
                 Object expectedObj = arguments.get("expected_text");
                 if (expectedObj != null) {
-                    // 容忍从 dlqq_read_file 输出里直接复制：去掉 "123 | " 行号前缀
-                    String rawExpected = String.valueOf(expectedObj).replace("\r\n", "\n");
-                    StringBuilder expectedBuilder = new StringBuilder();
-                    String[] expectedLines = rawExpected.split("\n", -1);
-                    for (int i = 0; i < expectedLines.length; i++) {
-                        if (i > 0) {
-                            expectedBuilder.append('\n');
-                        }
-                        expectedBuilder.append(expectedLines[i].replaceFirst("^\\s*\\d+\\s*\\|\\s?", ""));
-                    }
-                    String expected = expectedBuilder.toString();
-                    String actual = "";
+                    String expected = stripTrailingNewlines(
+                            String.valueOf(expectedObj).replace("\r\n", "\n"));
+                    String actual;
                     try {
                         Charset cs = Charset.forName(
                                 charset == null || charset.isEmpty() ? "UTF-8" : charset);
                         List<String> fileLines = Files.readAllLines(Workspace.resolve(filePath), cs);
                         int from = Math.max(1, startLine);
                         int to = endLine == -1 ? fileLines.size() : Math.min(fileLines.size(), endLine);
-                        actual = from > to ? "" : String.join("\n", fileLines.subList(from - 1, to));
-                    } catch (Exception ignored) {
-                        // 读取失败时不阻断，交由后续逻辑处理
+                        actual = from > to
+                                ? ""
+                                : stripTrailingNewlines(String.join("\n", fileLines.subList(from - 1, to)));
+                    } catch (Exception e) {
+                        return errorResult("读取文件失败，无法校验 expected_text: " + e.getMessage());
                     }
                     if (!expected.equals(actual)) {
                         return errorResult("第 " + startLine + "-" + endLine
-                                + " 行与 expected_text 不一致，未做任何改动。\n\n实际内容:\n" + actual);
+                                + " 行与 expected_text 不一致，未做任何改动。\n\n"
+                                + "expected_text 必须是不含行号前缀的原始文本（可用 dlqq_read_file 的 raw=true 获取）。\n\n"
+                                + "实际内容:\n" + actual);
                     }
                 }
 
@@ -1979,6 +1978,28 @@ public class AITools {
         result.setContent(content);
         result.setResultCode(code);
         return result;
+    }
+    /**
+     * 去掉字符串末尾的所有换行符（\n 与 \r），仅处理尾部。
+     *
+     * <p>用于 expected_text 比对：{@code dlqq_read_file} 复制出来的文本常带行尾换行，
+     * 而按行拼装的文本没有，直接 equals 会永远不相等。只去尾部换行，
+     * 内部换行、缩进与空白行仍保持严格比对。</p>
+     */
+    private static String stripTrailingNewlines(String text) {
+        if (text == null || text.isEmpty()) {
+            return "";
+        }
+        int end = text.length();
+        while (end > 0) {
+            char c = text.charAt(end - 1);
+            if (c == '\n' || c == '\r') {
+                end--;
+            } else {
+                break;
+            }
+        }
+        return text.substring(0, end);
     }
 
     /**

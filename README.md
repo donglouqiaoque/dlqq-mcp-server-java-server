@@ -39,11 +39,11 @@
 | `dlqq_clear_file` | 清空文件内容（保留文件本身） |
 | `dlqq_append_file` | 在文件末尾追加内容（支持字符集） |
 | `dlqq_remove_lines_in_file` | 删除文件指定行范围的内容（支持字符集） |
-| `dlqq_replace_lines_in_file` | 替换文件指定行范围的内容（支持字符集） |
+| `dlqq_replace_lines_in_file` | 替换文件指定行范围的内容（支持字符集；`expected_text` 必须传不含行号前缀的原始文本，用 `dlqq_read_file` 的 `raw=true` 获取，比对时仅忽略末尾换行） |
 | `dlqq_insert_text_in_file` | 在文件指定行插入内容（支持字符集） |
-| `dlqq_replace_text_in_file` | 替换文件中的文本（支持正则，支持字符集） |
-| `dlqq_replace_text_in_dir` | 在目录下所有文件中批量替换文本（支持正则，遵循AI规则；沿用最近一次相同目录/搜索文本的 `dlqq_search_text_in_dir` 搜索范围，未搜索过会直接拒绝） |
-| `dlqq_remove_text_in_file` | 删除文件中匹配的文本（支持正则，相当于替换为空） |
+| `dlqq_replace_text_in_file` | 替换文件中的文本（支持正则，支持字符集；需先用 `dlqq_read_file` 读过整个文件，或用相同 search_text + mode 搜索过该文件） |
+| `dlqq_replace_text_in_dir` | 在目录下所有文件中批量替换文本（支持正则，遵循AI规则；沿用最近一次相同目录/搜索文本/mode 的 `dlqq_search_text_in_dir` 记录，并校验扩展名范围与匹配文件的数量、每个文件的修改时间和大小一致，未搜索过或目录已变动会直接拒绝） |
+| `dlqq_remove_text_in_file` | 删除文件中匹配的文本（支持正则，相当于替换为空；读取校验规则同 `dlqq_replace_text_in_file`） |
 | `dlqq_delete_file` | 删除文件（带确认对话框） |
 | `dlqq_copy_file` | 复制文件 |
 | `dlqq_move_file` | 移动文件 |
@@ -548,6 +548,33 @@ REM AI/MCP 构建：传入 -ai，自动无阻塞（不 pause）+ 热构建（保
 mvn clean package -DskipTests
 ```
 
+### 1.5 制作发行包（可选）
+
+发行包由 `script\make_release\make_release_env.ps1` 一次性生成，会：
+- 用 `.runtime\java\jmods` 生成精简 JRE（只含运行所需模块）；
+- 从 `.runtime\python` 复制最小运行环境（去掉 tcl/tkinter/pip/PIL 等无关项）；
+- 汇总 Java / Python / 第三方库的全部许可证文件；
+- 打出 `tar.xz` 压缩包（LZMA2，比 zip 小约 8%）；
+- 用 [Inno Setup](https://jrsoftware.org/isinfo.php) 编译单文件安装程序。
+
+```cmd
+powershell -NoProfile -ExecutionPolicy Bypass -File script\make_release\make_release_env.ps1
+```
+
+输出（版本号取自 `pom.xml` 的 `<revision>`）：
+
+```text
+.release\dmsjs-<版本>\
+├── bin\    发行内容
+├── zip\    dmsjs-<版本>-win-x86_64-bin.tar.xz
+└── exe\    dmsjs-<版本>-win-x86_64-installer.exe
+```
+
+安装包默认装到 `D:\Soft\dlqq\dmsjs\<版本>`，桌面快捷方式与安装图标取自 `start-http.exe`。
+
+Inno Setup 采用宽松许可，允许随商业产品免费使用；其版权归 Jordan Russell，
+本项目在此致谢。详见 `THIRD-PARTY-NOTICES.txt` 的「Build tools and acknowledgements」一节。
+
 ### 2. 接入 AI Agent 客户端
 
 本服务是标准 **MCP Server**（JSON-RPC 2.0），支持 **stdio**（默认）与 **Streamable HTTP** 两种传输，不绑定某个客户端，任何支持 MCP 的 Agent 工具都能接入。下面按常用客户端给出配置，**DeepSeek Harness 放在第一位**；①~⑦ 为 stdio 配置，⑧ 为各客户端的 HTTP 配置。
@@ -816,14 +843,24 @@ claude mcp add --transport http dlqq-mcp-server http://127.0.0.1:49129/mcp
 
 | 参数 | 说明 |
 |------|------|
+| `-h` / `-help` / `--help` | 打印完整用法后退出，**不启动服务**（不会创建 `.dlqq` 与 `default_workspace`） |
+| `-v` / `-version` / `--version` | 打印版本、构建时间与 Java 版本后退出，**不启动服务** |
 | `--transport http\|stdio` | 传输方式，默认 stdio |
-| `--port N` | HTTP 端口，默认 49129 |
+| `--port N` | HTTP 端口，默认 49129（合法范围 1-65535） |
 | `--path /mcp` | HTTP 路径，默认 `/mcp` |
 | `--workspace <dir>` | 工作区目录：所有工具的相对路径基于它解析（仅本次运行有效，不持久化） |
 | `--session-meta-key <key>` | 会话隔离使用的 `params._meta` 键名，默认 `dsh/sessionId` |
 | `--session-agent-meta-key <key>` | Agent 隔离使用的 `params._meta` 键名，默认 `dsh/agentId` |
 | `--session-workspace-meta-key <key>` | 会话工作目录（cwd）的 `params._meta` 键名，默认 `dsh/workspace` |
 | `--session-idle-minutes <n>` | 空闲会话回收时间（分钟），默认 30；`0` 表示不回收 |
+
+**参数校验**：出现未知参数、参数缺少值或取值非法时，服务**不启动**，直接打印错误原因与完整用法，退出码 **2**（`-help`/`-version` 的正常退出码为 **0**）。校验发生在任何初始化之前，因此不会产生运行期目录与日志文件。
+
+```bash
+java -jar dlqq_mcp_server.jar --help      # 查看用法，退出码 0
+java -jar dlqq_mcp_server.jar --version   # 查看版本，退出码 0
+java -jar dlqq_mcp_server.jar --foo       # 报错并打印用法，退出码 2
+```
 
 #### STDIO（默认）
 
@@ -2863,7 +2900,9 @@ settings.json
 
 - 客户端（DSH 插件）默认单次工具调用超时 **60 秒**，可通过 `toolCallTimeoutMs` 配置；
 - 服务端**单次工具调用总超时 = 审批时间 + 运行时间**，默认 **50 秒**；
-- 可通过请求指定：`params._meta["dlqq/toolTimeoutSeconds"]` 或参数 `tool_timeout_seconds`；
+- **构建/烧录类脚本工具默认 300 秒**（`dlqq_build_project`、`dlqq_rebuild_project`、`dlqq_chip_erase`、`dlqq_chip_download`、`dlqq_erase_download`、`dlqq_build_erase_download`、`dlqq_rebuild_erase_download`）；
+- **运行/调试类脚本工具默认按 `no_wait=true` 后台执行**（`dlqq_run_project`、`dlqq_debug_project`、`dlqq_build_run_project`、`dlqq_build_debug_project`、`dlqq_rebuild_run_project`、`dlqq_rebuild_debug_project`），立即返回、不设总超时；显式传 `no_wait=false` 可强制前台执行；
+- 可通过请求指定：`params._meta["dlqq/toolTimeoutSeconds"]` 或参数 `tool_timeout_seconds`（优先级高于上述默认值）；
 - 后台进程类调用（`no_wait=true`）立即返回，不受总超时限制；
 - 超时处理：**立即关闭审批窗口、中断工具执行并返回明确错误**；
 - 所有审批窗口的倒计时 = 工具总超时的剩余时间，超时自动关闭并返回"用户未批准"。

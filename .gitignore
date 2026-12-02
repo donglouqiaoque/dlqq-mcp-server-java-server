@@ -7,12 +7,14 @@ target
 .release
 .venv
 
+.env
+.runtime
 .ai*
 
-.runtime/*
-!.runtime/start-http.bat
-!.runtime/build.bat
-!.runtime/install_dlqq_mcp_dsh_client.bat
-!.runtime/install_dlqq_mcp_dsh_client.ps1
+script/install_client
+script/make_release
+script/make_runtime
+script/compile_start/*
+!script/compile_start/start_http.c
 
 !.gitkeep
