@@ -104,10 +104,7 @@ Type: dirifempty; Name: "{app}\licenses"
 var
   KeepUserData: Boolean;
 
-{ 卸载开始时询问是否保留运行期生成的数据。
-  是   = 删除 .dlqq 与 default_workspace
-  否   = 保留两者
-  取消 = 放弃卸载 }
+{ 卸载开始时询问保留还是删除运行期数据；取消则放弃卸载 }
 function InitializeUninstall(): Boolean;
 var
   Answer: Integer;
@@ -115,14 +112,14 @@ begin
   Result := True;
   KeepUserData := True;
 
-  Answer := MsgBox(
-    '是否保留程序在运行期间生成的用户数据？' + #13#10 + #13#10 +
-    '  .dlqq             缓存、日志、配置' + #13#10 +
-    '  default_workspace 工作区文件' + #13#10 + #13#10 +
-    '选择「是」保留数据（下次安装可直接沿用）。' + #13#10 +
-    '选择「否」连同数据一起删除。' + #13#10 +
+  Answer := TaskDialogMsgBox(
+    '是否保留程序在运行期间生成的用户数据？',
+    '  .dlqq              缓存、日志、配置' + #13#10 +
+    '  default_workspace  工作区文件' + #13#10 + #13#10 +
+    '选择「保留」保留数据（下次安装可直接沿用）。' + #13#10 +
+    '选择「删除」连同数据一起删除。' + #13#10 +
     '选择「取消」放弃卸载。',
-    mbConfirmation, MB_YESNOCANCEL);
+    mbConfirmation, MB_YESNOCANCEL, ['保留', '删除'], IDYES);
 
   if Answer = IDCANCEL then
   begin

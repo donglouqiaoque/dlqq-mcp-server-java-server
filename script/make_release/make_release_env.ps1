@@ -13,7 +13,9 @@
 #       dmsjs-<version>-installer.iss   generated script fed to ISCC (step 13)
 #
 # Steps:
-#   0. build the project (build_jar\build.bat -ai)       -> .runtime\dlqq_mcp_server.jar
+#   0. build the launcher, then the project             -> .runtime\start-http.exe,
+#      compile_start\compile_start_exe.bat -ai             .runtime\dlqq_mcp_server.jar
+#      build_jar\build.bat -ai
 #   1. read <revision> from pom.xml
 #   2. rename any existing bin / zip / exe to *.old-<stamp>
 #   3. create fresh bin / zip / exe
@@ -37,22 +39,27 @@
 # license locations. Only the generated copy lands on disk, under
 # .release\.iss_files, which .gitignore already covers via .release.
 #
-# Step 0 guarantees the package never carries a stale jar: it always ships the
-# code that is in src\ right now. Pass -SkipBuild to package whatever already
-# sits in .runtime\dlqq_mcp_server.jar.
+# Step 0 guarantees the package never carries stale artifacts: it always ships
+# the launcher and the jar built from the current sources. Pass -SkipBuild to
+# package whatever already sits in .runtime, or -SkipLauncher to rebuild only
+# the jar and keep the existing .runtime\start-http.exe.
 #
 # Any failure removes the new bin / zip / exe and restores the previous ones.
 # A failure in step 0 leaves .release completely untouched.
 #
 # Usage:
-#   make_release_env.ps1 [-Ai] [-Iscc <path>] [-BuildScript <path>]
-#                        [-SkipBuild] [-SkipInstaller] [-SkipZip]
+#   make_release_env.ps1 [-Ai] [-Iscc <path>] [-LauncherScript <path>]
+#                        [-BuildScript <path>] [-SkipBuild] [-SkipLauncher]
+#                        [-SkipInstaller] [-SkipZip]
 #
 #   -Ai             automation mode: never prompt, no final pause
 #   -Iscc           Inno Setup compiler path (default: D:\Soft\Inno_Setup_7\ISCC.exe)
-#   -BuildScript    build script to run first
+#   -LauncherScript launcher build script to run first
+#                   (default: <project root>\script\compile_start\compile_start_exe.bat)
+#   -BuildScript    project build script to run after the launcher
 #                   (default: <project root>\script\build_jar\build.bat)
-#   -SkipBuild      package the existing jar, do not rebuild
+#   -SkipBuild      package the existing artifacts, rebuild neither of them
+#   -SkipLauncher   keep the existing start-http.exe, rebuild only the jar
 #   -SkipInstaller  build bin and zip only, do not build the installer
 #   -SkipZip        build bin and installer only, do not build the zip
 #
@@ -70,8 +77,10 @@
 param(
     [switch]$Ai,
     [string]$Iscc = 'D:\Soft\Inno_Setup_7\ISCC.exe',
+    [string]$LauncherScript = '',
     [string]$BuildScript = '',
     [switch]$SkipBuild,
+    [switch]$SkipLauncher,
     [switch]$SkipInstaller,
     [switch]$SkipZip
 )
@@ -356,17 +365,40 @@ Write-Host '============================================================'
 Write-Host ''
 
 try {
-    # ---- 0. build the project ------------------------------
-    # Never ship a stale jar: rebuild from the current sources before anything
-    # under .release is touched. build.bat is called with -ai so it skips the
-    # final pause and keeps the existing .runtime\libs jars, which lets the
-    # server keep running while its jar is replaced.
+    # ---- 0. build the launcher, then the project -----------
+    # Never ship stale artifacts: rebuild start-http.exe and the jar from the
+    # current sources before anything under .release is touched. Both scripts
+    # are called with -ai so they skip the final pause; build.bat also keeps
+    # the existing .runtime\libs jars, which lets the server keep running
+    # while its jar is replaced.
+    #
+    # The launcher has to be rebuilt first: make_release copies
+    # .runtime\start-http.exe into bin\ and refuses to run when it is missing,
+    # so a stale exe would otherwise be packaged silently.
+    $LauncherScriptPath = if ($LauncherScript) { $LauncherScript } else {
+        Join-Path $ProjectDir 'script\compile_start\compile_start_exe.bat'
+    }
     $BuildScriptPath = if ($BuildScript) { $BuildScript } else {
         Join-Path $ProjectDir 'script\build_jar\build.bat'
     }
     if ($SkipBuild) {
-        Write-Warn 'Skipping the build (-SkipBuild): the existing jar is packaged as is.'
+        Write-Warn 'Skipping the launcher and jar builds (-SkipBuild): the existing artifacts are packaged as is.'
     } else {
+        if ($SkipLauncher) {
+            Write-Warn 'Skipping the launcher build (-SkipLauncher): the existing start-http.exe is packaged as is.'
+        } else {
+            if (-not (Test-Path -LiteralPath $LauncherScriptPath)) {
+                throw "Launcher build script not found: $LauncherScriptPath. Pass -LauncherScript <path> to use another one, or -SkipLauncher to package the existing start-http.exe."
+            }
+            Write-Step "Building the launcher -> $LauncherScriptPath"
+            & $LauncherScriptPath -ai
+            if ($LASTEXITCODE -ne 0) {
+                throw "The launcher build failed with exit code $LASTEXITCODE. Nothing was packaged."
+            }
+            Write-Ok 'Launcher built, .runtime\start-http.exe is up to date.'
+            Write-Host ''
+        }
+
         if (-not (Test-Path -LiteralPath $BuildScriptPath)) {
             throw "Build script not found: $BuildScriptPath. Pass -BuildScript <path> to use another one, or -SkipBuild to package the existing jar."
         }

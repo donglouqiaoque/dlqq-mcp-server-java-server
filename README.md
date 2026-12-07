@@ -554,6 +554,9 @@ mvn clean package -DskipTests
 ### 1.5 制作发行包（可选）
 
 发行包由 `script\make_release\make_release_env.ps1` 一次性生成，会：
+- **先重新构建启动器与 JAR**：`script\compile_start\compile_start_exe.bat -ai` →
+  `script\build_jar\build.bat -ai`，保证 `bin\` 里的 `start-http.exe` 与
+  `dlqq_mcp_server.jar` 都来自当前源码，不会打进旧产物；
 - 用 `.runtime\java\jmods` 生成精简 JRE（只含运行所需模块）；
 - 从 `.runtime\python` 复制最小运行环境（去掉 tcl/tkinter/pip/PIL 等无关项）；
 - 汇总 Java / Python / 第三方库的全部许可证文件；
@@ -563,6 +566,17 @@ mvn clean package -DskipTests
 ```cmd
 powershell -NoProfile -ExecutionPolicy Bypass -File script\make_release\make_release_env.ps1
 ```
+
+常用参数：
+
+| 参数 | 作用 |
+|---|---|
+| `-Ai` | 自动化模式：不询问、结束不 pause |
+| `-SkipBuild` | 完全不构建（launcher 与 jar 都用 `.runtime` 现有产物） |
+| `-SkipLauncher` | 只跳启动器构建，仍重建 jar |
+| `-BuildScript <path>` | 换用其它项目构建脚本 |
+| `-LauncherScript <path>` | 换用其它启动器构建脚本 |
+| `-SkipZip` / `-SkipInstaller` | 只出其中一种产物 |
 
 输出（版本号取自 `pom.xml` 的 `<revision>`）：
 
@@ -589,10 +603,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File script\make_release\make_rel
 安装包默认装到 `D:\Soft\dlqq\dmsjs\<版本>`；安装程序里显示的应用名、开始菜单项与桌面快捷方式名都是
 **「鸫楼桥鹊MCP服务器」**（卸载项为「卸载 鸫楼桥鹊MCP服务器」），图标取自 `start-http.exe`。
 
-卸载时会询问是否保留用户数据：
+卸载时会询问是否保留用户数据，对话框按钮是**「保留 / 删除 / 取消」**（不是系统默认的「是 / 否 / 取消」）：
 
-- **选「是」**：保留 `.dlqq\`（缓存/日志/配置）与 `default_workspace\`，下次安装可直接沿用；
-- **选「否」**：连同这两个目录一起删除；
+- **选「保留」**：保留 `.dlqq\`（缓存/日志/配置）与 `default_workspace\`，下次安装可直接沿用；
+- **选「删除」**：连同这两个目录一起删除；
 - **选「取消」**：放弃卸载。
 
 无论选哪项，`python\`、`java\`、`libs\` 三个目录都会整目录删除。原因是 Python 解释器在运行时会

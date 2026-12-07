@@ -83,6 +83,9 @@ mvn clean package -DskipTests
 
 The release package is produced in one shot by `script\make_release\make_release_env.ps1`, which:
 
+- **rebuilds the launcher and the jar first**: `script\compile_start\compile_start_exe.bat -ai`
+  then `script\build_jar\build.bat -ai`, so `bin\` always carries a `start-http.exe` and a
+  `dlqq_mcp_server.jar` built from the current sources instead of stale artifacts;
 - generates a trimmed JRE with jlink from `.runtime\java\jmods` (only the required modules);
 - copies a minimal Python runtime from `.runtime\python` (drops tcl/tkinter/pip/PIL and friends);
 - collects every license text for Java, Python and the third-party jars;
@@ -92,6 +95,17 @@ The release package is produced in one shot by `script\make_release\make_release
 ```cmd
 powershell -NoProfile -ExecutionPolicy Bypass -File script\make_release\make_release_env.ps1
 ```
+
+Common switches:
+
+| Switch | Effect |
+|---|---|
+| `-Ai` | Automation mode: never prompt, no final pause |
+| `-SkipBuild` | Build nothing; package the existing launcher and jar from `.runtime` |
+| `-SkipLauncher` | Skip only the launcher build, still rebuild the jar |
+| `-BuildScript <path>` | Use another project build script |
+| `-LauncherScript <path>` | Use another launcher build script |
+| `-SkipZip` / `-SkipInstaller` | Produce only one of the two artifacts |
 
 Output (the version comes from `pom.xml` `<revision>`):
 
@@ -123,10 +137,11 @@ The installer defaults to `D:\Soft\dlqq\dmsjs\<version>`. The application name s
 installer, the Start-menu entries and the desktop shortcut are all **"鸫楼桥鹊MCP服务器"**
 (the uninstall entry reads "卸载 鸫楼桥鹊MCP服务器"); every icon is taken from `start-http.exe`.
 
-The uninstaller asks whether to keep user data:
+The uninstaller asks whether to keep user data, with the buttons labelled **Keep / Delete / Cancel**
+rather than the system default Yes / No / Cancel:
 
-- **Yes**: keep `.dlqq\` (cache/logs/settings) and `default_workspace\` so a later install can reuse them;
-- **No**: remove both directories as well;
+- **Keep**: keep `.dlqq\` (cache/logs/settings) and `default_workspace\` so a later install can reuse them;
+- **Delete**: remove both directories as well;
 - **Cancel**: abort the uninstall.
 
 Whichever you pick, the `python\`, `java\` and `libs\` directories are always removed in full.
