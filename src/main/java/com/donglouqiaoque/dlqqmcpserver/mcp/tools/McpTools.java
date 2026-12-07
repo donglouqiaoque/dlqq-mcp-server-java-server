@@ -21,6 +21,7 @@ import com.donglouqiaoque.dlqqmcpserver.utils.SessionScope;
 import com.donglouqiaoque.dlqqmcpserver.utils.Workspace;
 import com.donglouqiaoque.dlqqmcpserver.utils.WorkspaceRegistry;
 import com.donglouqiaoque.dlqqmcpserver.mcp.policy.ToolPolicy;
+import com.donglouqiaoque.dlqqmcpserver.mcp.policy.ToolTimeoutContext;
 import java.time.format.DateTimeFormatter;
 import java.time.LocalDateTime;
 import java.time.ZonedDateTime;
@@ -32,12 +33,57 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * MCP工具类
  * 提供版本信息、构建时间等查询功能，以及MCP数据管理功能
  */
 public class McpTools {
+
+    /**
+     * 构建/烧录类脚本的等待上限（秒）。
+     *
+     * <p>这类工具的总超时是 300 秒，脚本本身最多等 270 秒。</p>
+     */
+    private static final int SCRIPT_WAIT_BUILD_SECONDS = 270;
+
+    /**
+     * 其余脚本的等待上限（秒）。总超时 50 秒，脚本最多等 40 秒。
+     */
+    private static final int SCRIPT_WAIT_DEFAULT_SECONDS = 40;
+
+    /**
+     * 转后台必须早于框架总超时：预留的秒数用于登记后台、写日志并返回结果。
+     */
+    private static final int SCRIPT_BACKGROUND_MARGIN_SECONDS = 8;
+
+    /**
+     * 脚本等待上限：到点不中断进程，转为后台继续执行。
+     *
+     * <p>取「配置档位」与「框架剩余时间减去预留」两者较小值，
+     * 避免审批耗时较长时脚本还按满额等待、最终被框架直接判定超时。</p>
+     *
+     * @param configKey 脚本配置项 key
+     * @return 等待秒数
+     */
+    private static int scriptWaitSeconds(String configKey) {
+        int configured = SCRIPT_WAIT_DEFAULT_SECONDS;
+        if (configKey != null) {
+            configured = switch (configKey) {
+                case "build", "rebuild", "chip_erase", "chip_download",
+                     "erase_download", "build_erase_download", "rebuild_erase_download" ->
+                    SCRIPT_WAIT_BUILD_SECONDS;
+                default -> SCRIPT_WAIT_DEFAULT_SECONDS;
+            };
+        }
+        int remaining = ToolTimeoutContext.remainingSeconds();
+        int budget = remaining > SCRIPT_BACKGROUND_MARGIN_SECONDS
+                ? remaining - SCRIPT_BACKGROUND_MARGIN_SECONDS
+                : 1;
+        return Math.min(configured, budget);
+    }
 
     /**
      * 脚本执行结果
@@ -477,17 +523,68 @@ public class McpTools {
             pb.redirectErrorStream(true);
 
             Process process = pb.start();
+            ChildProcessGuard.track(process);
 
-            // 读取输出
-            try (BufferedReader reader = new BufferedReader(
-                    new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
-                String line;
-                while ((line = reader.readLine()) != null) {
-                    result.append(line).append("\n");
+            // 输出读取线程：每行边收集边供转后台后继续写日志。
+            // 全程只有一个读者，避免与后台读泵争抢同一个流。
+            final Object outputLock = new Object();
+            final AtomicReference<Writer> bgLogRef = new AtomicReference<>();
+
+            Thread readerThread = new Thread(() -> {
+                Writer bgLog = null;
+                try (BufferedReader reader = new BufferedReader(
+                        new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
+                    String line;
+                    while ((line = reader.readLine()) != null) {
+                        synchronized (outputLock) {
+                            result.append(line).append("\n");
+                        }
+                        Writer current = bgLogRef.get();
+                        if (current != null && current != bgLog) {
+                            bgLog = current;
+                        }
+                        if (bgLog != null) {
+                            try {
+                                bgLog.write(line);
+                                bgLog.write("\n");
+                                bgLog.flush();
+                            } catch (IOException ignored) {
+                                // 后台日志写失败不影响脚本本身
+                            }
+                        }
+                    }
+                } catch (IOException ignored) {
+                    // 进程被终止时读取中断，属正常情况
+                } finally {
+                    Writer current = bgLogRef.get();
+                    if (current != null) {
+                        try {
+                            current.close();
+                        } catch (IOException ignored) {
+                            // 关闭失败无需处理
+                        }
+                    }
                 }
+            }, "dlqq-script-output-" + process.pid());
+            readerThread.setDaemon(true);
+            readerThread.start();
+
+            // 等待脚本结束；超时不再中断，转为后台继续执行
+            int waitSeconds = scriptWaitSeconds(configKey);
+            if (!process.waitFor(waitSeconds, TimeUnit.SECONDS)) {
+                return transferScriptToBackground(scriptFile, process, result,
+                        outputLock, bgLogRef, operationName, waitSeconds);
             }
 
-            exitCode = process.waitFor();
+            // 脚本已结束，给读线程一点时间读完缓冲里的最后几行
+            try {
+                readerThread.join(2000);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+
+            exitCode = process.exitValue();
+            ChildProcessGuard.release(process);
             result.append("\n===================\n");
             result.append("退出码: ").append(exitCode).append("\n");
             if (exitCode == 0) {
@@ -502,6 +599,64 @@ public class McpTools {
         }
 
         return new ScriptResult(result.toString(), exitCode);
+    }
+
+    /**
+     * 脚本等待超时后转交后台管理。
+     *
+     * <p>进程不会被中断：读取线程继续把输出写入后台日志，
+     * 进程退出时由 {@code onExit} 更新后台记录状态。</p>
+     *
+     * @param scriptFile    脚本文件（用于记录命令行）
+     * @param process       仍在运行的进程
+     * @param result        超时前已收集的输出
+     * @param outputLock    输出累加的锁对象
+     * @param bgLogRef      后台日志写入器引用
+     * @param operationName 操作名称
+     * @param waitSeconds   触发的等待上限（秒）
+     * @return 说明已转后台的执行结果（按成功返回，脚本仍在正常运行）
+     */
+    private static ScriptResult transferScriptToBackground(File scriptFile, Process process,
+                                                           StringBuilder result, Object outputLock,
+                                                           AtomicReference<Writer> bgLogRef,
+                                                           String operationName, int waitSeconds) {
+        BackgroundPrograms.Entry entry = BackgroundPrograms.register(
+                process, RunCommandTools.SHELL_CMD,
+                scriptFile.getAbsolutePath() + " -ai",
+                Workspace.getRoot().toString());
+
+        // 把超时前已捕获的输出补写进日志，之后由读取线程继续追加
+        try {
+            Writer writer = new OutputStreamWriter(
+                    new FileOutputStream(entry.logFile, true), StandardCharsets.UTF_8);
+            synchronized (outputLock) {
+                if (result.length() > 0) {
+                    writer.write(result.toString());
+                    writer.flush();
+                }
+            }
+            bgLogRef.set(writer);
+        } catch (IOException ignored) {
+            // 日志文件打不开时后台仍可运行，只是没有日志可查
+        }
+
+        process.onExit().thenRun(() ->
+                BackgroundPrograms.markFinished(entry, process.exitValue()));
+
+        StringBuilder r = new StringBuilder();
+        synchronized (outputLock) {
+            r.append(result);
+        }
+        r.append("\n===================\n");
+        r.append("【").append(operationName).append("等待超时，已转为后台继续执行】\n");
+        r.append("等待上限: ").append(waitSeconds).append(" 秒\n");
+        r.append("后台ID: ").append(entry.id).append("\n");
+        r.append("进程号(PID): ").append(process.pid()).append("\n");
+        r.append("日志文件: ").append(entry.logFile.getAbsolutePath()).append("\n");
+        r.append("说明: 脚本未被中断，仍在后台运行，退出后状态会更新为 completed/failed。\n");
+        r.append("      用 dlqq_get_command_list 查看状态、dlqq_get_command_log 读取最新输出、");
+        r.append("dlqq_get_command_kill 终止脚本。\n");
+        return new ScriptResult(r.toString(), 0);
     }
 
     /**

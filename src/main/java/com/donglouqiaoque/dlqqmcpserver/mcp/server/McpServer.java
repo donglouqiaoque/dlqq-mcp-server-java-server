@@ -720,12 +720,25 @@ public class McpServer {
         return ToolTimeoutContext.defaultTimeoutSeconds();
     }
 
+    /**
+     * 把 JSON 数值参数解析为正整数。
+     *
+     * <p>Gson 把 JSON 数字解析成 {@code Double}，{@code Integer.parseInt("12.0")}
+     * 会抛异常并让调用方静默回落到默认值，这里统一按 {@link Number} 或浮点解析。</p>
+     *
+     * @param value 原始参数值
+     * @return 正整数；无法解析或不为正时返回 {@code null}
+     */
     private Integer parsePositiveInt(Object value) {
         if (value == null) {
             return null;
         }
+        if (value instanceof Number number) {
+            int parsed = number.intValue();
+            return parsed > 0 ? parsed : null;
+        }
         try {
-            int parsed = Integer.parseInt(String.valueOf(value).trim());
+            int parsed = (int) Double.parseDouble(String.valueOf(value).trim());
             return parsed > 0 ? parsed : null;
         } catch (NumberFormatException e) {
             return null;

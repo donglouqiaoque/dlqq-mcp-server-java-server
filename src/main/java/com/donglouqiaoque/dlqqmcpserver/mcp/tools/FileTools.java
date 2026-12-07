@@ -726,7 +726,8 @@ public class FileTools {
                     // 检测并去除 BOM 字符（UTF-8 BOM 字符: \uFEFF）
                     // 注意：Java Reader 在读取 UTF-8 带 BOM 文件时，会将 BOM 转换为 \uFEFF 字符
                     if (isFirstLine && line.startsWith("\uFEFF")) {
-                        line = line.substring(1);
+                        // 循环剥离：历史编辑可能叠加过多个 BOM
+                        line = stripLeadingBom(line);
                     }
                     isFirstLine = false;
                     lines.add(line);
@@ -760,6 +761,48 @@ public class FileTools {
         String normalizedPath = FileUtils.normalizePath(filePath);
         return fileBomTracker.getOrDefault(normalizedPath, false);
     }
+    /**
+     * 读取文件所有行，剥离首行的 UTF-8 BOM（U+FEFF），并记录该文件的 BOM 状态。
+     *
+     * <p>{@link Files#readAllLines(Path, Charset)} 不会剥离 BOM：带 BOM 的 UTF-8 文件读入后，
+     * 第一行会以 {@code \uFEFF} 开头。若编辑后再写回，写回逻辑又按记录补一个 BOM，
+     * 每编辑一次就多一个 BOM，PowerShell 等工具随后会把第二个 BOM 当成正文而报语法错误。
+     * 所有编辑入口统一走本方法，保证内存中的内容不含 BOM 字符，
+     * BOM 只由写回时的记录状态决定，实现「保留原状、不增不减」。</p>
+     *
+     * @param path                   文件路径
+     * @param charset                字符集
+     * @param filePathForBomTracking 用于记录 BOM 状态的文件路径（可为 null，表示不记录）
+     * @return 文件各行内容（首行已剥离 BOM）
+     */
+    public static List<String> readAllLinesWithoutBom(Path path, Charset charset,
+                                                      String filePathForBomTracking) throws IOException {
+        List<String> lines = Files.readAllLines(path, charset);
+        boolean hasBom = !lines.isEmpty() && lines.get(0).startsWith("\uFEFF");
+        if (hasBom) {
+            // 循环剥离：文件可能已被历史编辑叠加了多个 BOM，一次全清掉
+            lines.set(0, stripLeadingBom(lines.get(0)));
+        }
+        if (filePathForBomTracking != null) {
+            // 以磁盘上的实际状态为准刷新记录
+            recordFileBom(filePathForBomTracking, hasBom);
+        }
+        return lines;
+    }
+
+    /**
+     * 去掉字符串开头的 BOM 字符（U+FEFF），只处理开头，正文中的同码点字符保持不变。
+     */
+    private static String stripLeadingBom(String text) {
+        if (text == null || text.isEmpty()) {
+            return text;
+        }
+        int start = 0;
+        while (start < text.length() && text.charAt(start) == '\uFEFF') {
+            start++;
+        }
+        return start == 0 ? text : text.substring(start);
+    }
 
     /**
      * 写入文件内容，根据记录的BOM状态决定是否写入BOM
@@ -777,10 +820,13 @@ public class FileTools {
         }
         // 检查是否需要写入 BOM
         boolean shouldWriteBom = filePathForBomCheck != null && hasFileBom(filePathForBomCheck);
+        // 兜底：调用方传入的内容可能仍带 BOM 字符（例如来自未做剥离的读取路径），
+        // 先剥掉再按记录决定是否写回，避免 BOM 叠加。
+        String safeContent = stripLeadingBom(content);
 
         if (shouldWriteBom && charset.name().toUpperCase().contains("UTF")) {
             // 需要写入 BOM（UTF-8 BOM: EF BB BF）
-            byte[] contentBytes = content.getBytes(charset);
+            byte[] contentBytes = safeContent.getBytes(charset);
             byte[] bom = new byte[] {(byte) 0xEF, (byte) 0xBB, (byte) 0xBF};
             byte[] result = new byte[bom.length + contentBytes.length];
             System.arraycopy(bom, 0, result, 0, bom.length);
@@ -788,7 +834,7 @@ public class FileTools {
             Files.write(path, result);
         } else {
             // 不需要写入 BOM，使用标准方法
-            Files.writeString(path, content, charset);
+            Files.writeString(path, safeContent, charset);
         }
         // 写入成功：刷新记录，允许后续连续写入
         FileAccessGuard.afterWrite(path, FileAccessGuard.Mode.TEXT);
@@ -807,10 +853,12 @@ public class FileTools {
         boolean fileExists = Files.exists(path);
         boolean isEmpty = !fileExists || Files.size(path) == 0;
         boolean shouldWriteBom = isEmpty && filePathForBomCheck != null && hasFileBom(filePathForBomCheck);
+        // 兜底：剥离内容开头残留的 BOM 字符，避免与即将写入的 BOM 叠加
+        String safeContent = stripLeadingBom(content);
 
         if (shouldWriteBom && charset.name().toUpperCase().contains("UTF")) {
             // 文件为空且需要 BOM
-            byte[] contentBytes = content.getBytes(charset);
+            byte[] contentBytes = safeContent.getBytes(charset);
             byte[] bom = new byte[] {(byte) 0xEF, (byte) 0xBB, (byte) 0xBF};
             byte[] result = new byte[bom.length + contentBytes.length];
             System.arraycopy(bom, 0, result, 0, bom.length);
@@ -818,7 +866,7 @@ public class FileTools {
             Files.write(path, result, StandardOpenOption.CREATE, StandardOpenOption.APPEND);
         } else {
             // 标准追加模式
-            Files.writeString(path, content, charset, StandardOpenOption.APPEND);
+            Files.writeString(path, safeContent, charset, StandardOpenOption.APPEND);
         }
         // 写入成功：刷新记录，允许后续连续写入
         FileAccessGuard.afterWrite(path, FileAccessGuard.Mode.TEXT);
@@ -1119,8 +1167,8 @@ public class FileTools {
             throw new IOException("【拒绝写入】不能使用空文本覆盖文件。如需清空文件内容，请使用专门的 dlqq_clear_file 工具。");
         }
 
-        // 读取原文件内容（用于对比）
-        List<String> oldLines = Files.readAllLines(path, cs);
+        // 读取原文件内容（用于对比，同时记录 BOM 状态）
+        List<String> oldLines = readAllLinesWithoutBom(path, cs, filePath);
         int oldLineCount = oldLines.size();
 
         // 直接写入内容（覆盖原有内容），根据记录的 BOM 状态决定是否写入 BOM
@@ -1216,7 +1264,7 @@ public class FileTools {
         // 读取原文件末尾内容（用于显示上下文）
         List<String> oldLines = new ArrayList<>();
         if (Files.exists(path)) {
-            oldLines = Files.readAllLines(path, cs);
+            oldLines = readAllLinesWithoutBom(path, cs, filePath);
         }
 
         // 确保父目录存在
@@ -1359,7 +1407,7 @@ public class FileTools {
         List<String> oldLines = new ArrayList<>();
         int oldLineCount = 0;
         if (Files.exists(path)) {
-            oldLines = Files.readAllLines(path, cs);
+            oldLines = readAllLinesWithoutBom(path, cs, filePath);
             oldLineCount = oldLines.size();
         }
 
@@ -1615,7 +1663,7 @@ public class FileTools {
             }
         }
 
-        List<String> lines = Files.readAllLines(path, cs);
+        List<String> lines = readAllLinesWithoutBom(path, cs, filePath);
         if (lines.isEmpty()) {
             return "错误：文件为空";
         }
@@ -1774,7 +1822,7 @@ public class FileTools {
             }
         }
 
-        List<String> lines = Files.readAllLines(path, cs);
+        List<String> lines = readAllLinesWithoutBom(path, cs, filePath);
         if (lines.isEmpty()) {
             return "错误：文件为空";
         }
@@ -1973,7 +2021,7 @@ public class FileTools {
             }
         }
 
-        List<String> lines = Files.readAllLines(path, cs);
+        List<String> lines = readAllLinesWithoutBom(path, cs, filePath);
         int oldTotalLines = lines.size();
 
         // 验证行号
@@ -2137,7 +2185,7 @@ public class FileTools {
         }
 
         // 读取文件所有行用于验证
-        List<String> lines = Files.readAllLines(path, cs);
+        List<String> lines = readAllLinesWithoutBom(path, cs, filePath);
         int totalLines = lines.size();
 
         // 处理行号范围
@@ -3755,16 +3803,168 @@ public class FileTools {
         return s.substring(0, maxLength - 3) + "...";
     }
 
+    /** 支持添加/移除 BOM 的 UTF 编码，按 BOM 长度降序（匹配时长的优先） */
+    private static final String[] SUPPORTED_UTF_BOMS =
+        {"UTF-32LE", "UTF-32BE", "UTF-8", "UTF-16LE", "UTF-16BE"};
+
+    /** 支持的编码清单，仅用于错误提示 */
+    private static final String SUPPORTED_UTF_BOMS_TEXT =
+        "UTF-8、UTF-16LE、UTF-16BE、UTF-32LE、UTF-32BE";
+
     /**
-     * 为文件添加 UTF-8 BOM
-     * 如果文件已有 BOM 则跳过，如果文件不存在则创建新文件（带 BOM）
+     * 返回指定 UTF 编码的 BOM 字节序列。
+     *
+     * <p>只覆盖 Unicode 标准明确给出 BOM 的 UTF 编码。UTF-7 的 BOM 依赖其后的
+     * 第一个字符（后接 ASCII 时要多一个 0x2D），UTF-1 / UTF-EBCDIC / SCSU /
+     * BOCU-1 已废弃或不属于 Unicode 标准编码，均不纳入。</p>
+     *
+     * @param charsetName 编码名，{@code null} 或空串表示 UTF-8
+     * @return BOM 字节；编码不受支持时返回 {@code null}
+     */
+    private static byte[] bomBytesFor(String charsetName) {
+        String name = normalizeUtfCharsetName(charsetName);
+        if (name == null) {
+            return null;
+        }
+        return switch (name) {
+            case "UTF-8" -> new byte[] {(byte) 0xEF, (byte) 0xBB, (byte) 0xBF};
+            case "UTF-16LE" -> new byte[] {(byte) 0xFF, (byte) 0xFE};
+            case "UTF-16BE" -> new byte[] {(byte) 0xFE, (byte) 0xFF};
+            case "UTF-32LE" -> new byte[] {(byte) 0xFF, (byte) 0xFE, 0x00, 0x00};
+            case "UTF-32BE" -> new byte[] {0x00, 0x00, (byte) 0xFE, (byte) 0xFF};
+            default -> null;
+        };
+    }
+
+    /**
+     * 规范化 UTF 编码名，接受 UTF8、utf_16le、Unicode(UTF-16 LE) 等常见写法。
+     *
+     * <p>不带字节序的 UTF-16 / UTF-32 按 Java 的默认大端处理。</p>
+     *
+     * @param charsetName 原始编码名
+     * @return 规范化后的名称；无法识别或不是 UTF 编码时返回 {@code null}
+     */
+    private static String normalizeUtfCharsetName(String charsetName) {
+        if (charsetName == null || charsetName.trim().isEmpty()) {
+            return "UTF-8";
+        }
+        String name = charsetName.trim().toUpperCase().replace("_", "-").replace(" ", "");
+        if (name.startsWith("UNICODE(") && name.endsWith(")")) {
+            name = name.substring("UNICODE(".length(), name.length() - 1);
+        }
+        if ("UNICODE".equals(name)) {
+            return "UTF-16LE";
+        }
+        if ("UTF7".equals(name)) {
+            name = "UTF-7";
+        } else if (name.startsWith("UTF") && name.length() > 3 && Character.isDigit(name.charAt(3))) {
+            name = "UTF-" + name.substring(3);
+        }
+        return switch (name) {
+            case "UTF8", "UTF-8" -> "UTF-8";
+            case "UTF-16", "UTF16" -> "UTF-16BE";
+            case "UTF-16LE" -> "UTF-16LE";
+            case "UTF-16BE" -> "UTF-16BE";
+            case "UTF-32", "UTF32" -> "UTF-32BE";
+            case "UTF-32LE" -> "UTF-32LE";
+            case "UTF-32BE" -> "UTF-32BE";
+            default -> null;
+        };
+    }
+
+    /** 判断字节数组是否以指定前缀开头 */
+    private static boolean bytesStartWith(byte[] data, byte[] prefix) {
+        if (data == null || prefix == null || data.length < prefix.length) {
+            return false;
+        }
+        for (int i = 0; i < prefix.length; i++) {
+            if (data[i] != prefix[i]) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * 读取文件开头的若干字节。
+     *
+     * @param path 文件路径
+     * @param max  最多读取的字节数
+     * @return 实际读到的字节；文件比 {@code max} 短时返回全部内容
+     * @throws IOException 读取失败
+     */
+    private static byte[] readLeadingBytes(Path path, int max) throws IOException {
+        int len = (int) Math.min(Files.size(path), max);
+        byte[] buf = new byte[len];
+        if (len == 0) {
+            return buf;
+        }
+        try (InputStream is = Files.newInputStream(path)) {
+            int off = 0;
+            while (off < len) {
+                int n = is.read(buf, off, len - off);
+                if (n < 0) {
+                    break;
+                }
+                off += n;
+            }
+            if (off < len) {
+                return Arrays.copyOf(buf, off);
+            }
+        }
+        return buf;
+    }
+
+    /**
+     * 检测字节序列开头是哪种 UTF BOM。
+     *
+     * @param head 文件开头字节
+     * @return 检测到的编码名；没有任何 BOM 时返回 {@code null}
+     */
+    private static String detectUtfBom(byte[] head) {
+        // UTF-32LE 的 BOM 以 UTF-16LE 的 BOM 开头，数组按长度降序，先匹配长的
+        for (String name : SUPPORTED_UTF_BOMS) {
+            if (bytesStartWith(head, bomBytesFor(name))) {
+                return name;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 为文件添加 UTF-8 BOM。
+     *
      * @param filePath 文件路径
      * @return 操作结果报告
      * @throws IOException 操作异常
      */
     public static String addUnicodeBom(String filePath) throws IOException {
+        return addUnicodeBom(filePath, null);
+    }
+
+    /**
+     * 为文件添加指定 UTF 编码的 BOM。
+     *
+     * <p>已有同一种 BOM 时直接跳过；文件开头是另一种 UTF 编码的 BOM 时报错，
+     * 避免写下两段互相冲突的 BOM。文件不存在时创建，并以该 BOM 开头。</p>
+     *
+     * @param filePath    文件路径
+     * @param charsetName UTF 编码名（UTF-8、UTF-16LE、UTF-16BE、UTF-32LE、UTF-32BE），
+     *                    为空时默认 UTF-8
+     * @return 操作结果报告
+     * @throws IOException 操作异常
+     */
+    public static String addUnicodeBom(String filePath, String charsetName) throws IOException {
         filePath = FileUtils.normalizePath(filePath);
         Path path = Workspace.resolve(filePath);
+
+        byte[] bom = bomBytesFor(charsetName);
+        if (bom == null) {
+            throw new IOException("不支持的字符集: " + charsetName
+                + "。仅支持 " + SUPPORTED_UTF_BOMS_TEXT + "。");
+        }
+        final String charsetLabel = normalizeUtfCharsetName(charsetName);
+        final boolean trackForUtf8 = "UTF-8".equals(charsetLabel);
 
         // 检查文件是否被写保护（只在项目内检查）
         boolean insideProject = isInsideProject(filePath);
@@ -3784,60 +3984,78 @@ public class FileTools {
             Files.createDirectories(parent);
         }
 
-        // UTF-8 BOM 字节序列
-        byte[] bom = new byte[] {(byte) 0xEF, (byte) 0xBB, (byte) 0xBF};
-
         if (!Files.exists(path)) {
             // 文件不存在，创建带 BOM 的空文件
             Files.createFile(path);
             Files.write(path, bom);
-            recordFileBom(filePath, true);
-            return "【成功】已创建新文件并添加 UTF-8 BOM: " + filePath;
-        }
-
-        // 检查文件是否已有 BOM
-        byte[] currentBom = null;
-        try (InputStream is = Files.newInputStream(path)) {
-            currentBom = new byte[3];
-            int read = is.read(currentBom, 0, 3);
-            if (read >= 3) {
-                boolean hasBom = (currentBom[0] & 0xFF) == 0xEF &&
-                                 (currentBom[1] & 0xFF) == 0xBB &&
-                                 (currentBom[2] & 0xFF) == 0xBF;
-                if (hasBom) {
-                    return "【跳过】文件已有 UTF-8 BOM: " + filePath;
-                }
+            if (trackForUtf8) {
+                recordFileBom(filePath, true);
             }
+            return "【成功】已创建新文件并添加 " + charsetLabel + " BOM: " + filePath;
         }
 
-        // 读取原文件全部内容
-        byte[] content = Files.readAllBytes(path);
+        byte[] head = readLeadingBytes(path, 4);
 
-        // 将 BOM 与原内容合并
+        // 已有同一种 BOM：不重复添加
+        if (bytesStartWith(head, bom)) {
+            return "【跳过】文件已有 " + charsetLabel + " BOM: " + filePath;
+        }
+
+        // 已有另一种 UTF 编码的 BOM：叠加会让两种编码都无法识别，直接拒绝
+        String existingBom = detectUtfBom(head);
+        if (existingBom != null) {
+            throw new IOException("文件开头已有 " + existingBom + " BOM，不能再叠加 " + charsetLabel
+                + " BOM。请先用 dlqq_remove_unicode_bom（charset=" + existingBom + "）移除: " + filePath);
+        }
+
+        // 读取原文件全部内容，与 BOM 合并后写回
+        byte[] content = Files.readAllBytes(path);
         byte[] newContent = new byte[bom.length + content.length];
         System.arraycopy(bom, 0, newContent, 0, bom.length);
         System.arraycopy(content, 0, newContent, bom.length, content.length);
 
-        // 写回文件
         Files.write(path, newContent);
 
-        // 记录 BOM 状态
-        recordFileBom(filePath, true);
+        if (trackForUtf8) {
+            recordFileBom(filePath, true);
+        }
 
-        return "【成功】已为文件添加 UTF-8 BOM: " + filePath + "\n" +
-               "原文件大小: " + (newContent.length - bom.length) + " 字节\n" +
-               "新文件大小: " + newContent.length + " 字节 (+3 字节 BOM)";
+        return "【成功】已为文件添加 " + charsetLabel + " BOM: " + filePath + "\n" +
+               "原文件大小: " + content.length + " 字节\n" +
+               "新文件大小: " + newContent.length + " 字节 (+" + bom.length + " 字节 " + charsetLabel + " BOM)";
     }
 
     /**
-     * 为目录下的所有文件添加 UTF-8 BOM
-     * 遵循 AI 规则（.aiignore/.aiwriterules/.aireadrules）
-     * @param dirPath 目录路径
+     * 为目录下的所有文件添加 UTF-8 BOM。
+     *
+     * @param dirPath    目录路径
      * @param extensions 文件扩展名列表（如 ["java", "txt"]），为空则处理所有文件
      * @return 操作结果报告
      * @throws IOException 操作异常
      */
     public static String addUnicodeBomInDir(String dirPath, List<String> extensions) throws IOException {
+        return addUnicodeBomInDir(dirPath, extensions, null);
+    }
+
+    /**
+     * 为目录下的所有文件添加指定 UTF 编码的 BOM。
+     * 遵循 AI 规则（.aiignore/.aiwriterules/.aireadrules）
+     *
+     * @param dirPath     目录路径
+     * @param extensions  文件扩展名列表（如 ["java", "txt"]），为空则处理所有文件
+     * @param charsetName UTF 编码名，为空时默认 UTF-8
+     * @return 操作结果报告
+     * @throws IOException 操作异常
+     */
+    public static String addUnicodeBomInDir(String dirPath, List<String> extensions,
+                                            String charsetName) throws IOException {
+        byte[] bom = bomBytesFor(charsetName);
+        if (bom == null) {
+            throw new IOException("不支持的字符集: " + charsetName
+                + "。仅支持 " + SUPPORTED_UTF_BOMS_TEXT + "。");
+        }
+        final String charsetLabel = normalizeUtfCharsetName(charsetName);
+        final String charsetNameFinal = charsetName;
         dirPath = FileUtils.normalizePath(dirPath);
         Path path = Workspace.resolve(dirPath);
 
@@ -3900,11 +4118,11 @@ public class FileTools {
                             skippedFiles.add(filePath + " (写保护)");
                             return;
                         }
-                        String result = addUnicodeBom(filePath);
+                        String result = addUnicodeBom(filePath, charsetNameFinal);
                         if (result.contains("【成功】")) {
                             processedFiles.add(filePath);
                         } else if (result.contains("【跳过】")) {
-                            skippedFiles.add(filePath + " (已有BOM)");
+                            skippedFiles.add(filePath + " (已有 " + charsetLabel + " BOM)");
                         } else {
                             errorFiles.add(filePath + " (" + result + ")");
                         }
@@ -3917,7 +4135,7 @@ public class FileTools {
         // 生成报告
         StringBuilder report = new StringBuilder();
         report.append("========================================\n");
-        report.append("目录添加 UTF-8 BOM 报告\n");
+        report.append("目录添加 ").append(charsetLabel).append(" BOM 报告\n");
         report.append("========================================\n\n");
         report.append("目录: ").append(dirPath).append("\n");
         if (extensions != null && !extensions.isEmpty()) {
@@ -3957,15 +4175,39 @@ public class FileTools {
     }
 
     /**
-     * 移除文件的 UTF-8 BOM
-     * 如果文件没有 BOM 则跳过
+     * 移除文件的 UTF-8 BOM（连续叠加的多个也一并清除）。
+     *
      * @param filePath 文件路径
      * @return 操作结果报告
      * @throws IOException 操作异常
      */
     public static String removeUnicodeBom(String filePath) throws IOException {
+        return removeUnicodeBom(filePath, null);
+    }
+
+    /**
+     * 移除文件开头指定 UTF 编码的 BOM，连续叠加的多个会被循环删干净。
+     *
+     * <p>文件开头出现多个 BOM 是历史编辑反复叠加造成的；一次调用会把它们全部移除，
+     * 不需要多次调用。文件没有该 BOM 时跳过。</p>
+     *
+     * @param filePath    文件路径
+     * @param charsetName UTF 编码名（UTF-8、UTF-16LE、UTF-16BE、UTF-32LE、UTF-32BE），
+     *                    为空时默认 UTF-8
+     * @return 操作结果报告
+     * @throws IOException 操作异常
+     */
+    public static String removeUnicodeBom(String filePath, String charsetName) throws IOException {
         filePath = FileUtils.normalizePath(filePath);
         Path path = Workspace.resolve(filePath);
+
+        byte[] bom = bomBytesFor(charsetName);
+        if (bom == null) {
+            throw new IOException("不支持的字符集: " + charsetName
+                + "。仅支持 " + SUPPORTED_UTF_BOMS_TEXT + "。");
+        }
+        final String charsetLabel = normalizeUtfCharsetName(charsetName);
+        final boolean trackForUtf8 = "UTF-8".equals(charsetLabel);
 
         // 检查文件是否被写保护（只在项目内检查）
         boolean insideProject = isInsideProject(filePath);
@@ -3983,48 +4225,81 @@ public class FileTools {
             throw new IOException("文件不存在: " + filePath);
         }
 
-        // 检查文件是否有 BOM
-        byte[] currentBom = new byte[3];
-        try (InputStream is = Files.newInputStream(path)) {
-            int read = is.read(currentBom, 0, 3);
-            if (read < 3) {
-                return "【跳过】文件太小，不可能有 BOM: " + filePath;
-            }
-            boolean hasBom = (currentBom[0] & 0xFF) == 0xEF &&
-                             (currentBom[1] & 0xFF) == 0xBB &&
-                             (currentBom[2] & 0xFF) == 0xBF;
-            if (!hasBom) {
-                return "【跳过】文件没有 UTF-8 BOM: " + filePath;
-            }
+        byte[] content = Files.readAllBytes(path);
+        if (content.length < bom.length) {
+            return "【跳过】文件太小，不可能有 " + charsetLabel + " BOM: " + filePath;
         }
 
-        // 读取原文件全部内容
-        byte[] content = Files.readAllBytes(path);
+        // 循环删除：历史编辑每改一次就会叠加一个 BOM，一次调用全部清掉
+        int offset = 0;
+        int removed = 0;
+        while (content.length - offset >= bom.length) {
+            boolean match = true;
+            for (int i = 0; i < bom.length; i++) {
+                if (content[offset + i] != bom[i]) {
+                    match = false;
+                    break;
+                }
+            }
+            if (!match) {
+                break;
+            }
+            offset += bom.length;
+            removed++;
+        }
 
-        // 去除前3个字节（BOM）
-        byte[] newContent = new byte[content.length - 3];
-        System.arraycopy(content, 3, newContent, 0, newContent.length);
+        if (removed == 0) {
+            return "【跳过】文件没有 " + charsetLabel + " BOM: " + filePath;
+        }
 
-        // 写回文件
+        byte[] newContent = new byte[content.length - offset];
+        System.arraycopy(content, offset, newContent, 0, newContent.length);
+
         Files.write(path, newContent);
 
-        // 更新 BOM 状态
-        recordFileBom(filePath, false);
+        if (trackForUtf8) {
+            recordFileBom(filePath, false);
+        }
 
-        return "【成功】已移除文件的 UTF-8 BOM: " + filePath + "\n" +
+        String removedNote = removed == 1
+            ? ""
+            : "（连续叠加的 " + removed + " 个 BOM 已一并清除）";
+        return "【成功】已移除文件的 " + charsetLabel + " BOM" + removedNote + ": " + filePath + "\n" +
                "原文件大小: " + content.length + " 字节\n" +
-               "新文件大小: " + newContent.length + " 字节 (-3 字节 BOM)";
+               "新文件大小: " + newContent.length + " 字节 (-" + offset + " 字节 BOM)";
     }
 
     /**
-     * 移除目录下所有文件的 UTF-8 BOM
-     * 遵循 AI 规则（.aiignore/.aiwriterules/.aireadrules）
-     * @param dirPath 目录路径
+     * 移除目录下所有文件的 UTF-8 BOM。
+     *
+     * @param dirPath    目录路径
      * @param extensions 文件扩展名列表（如 ["java", "txt"]），为空则处理所有文件
      * @return 操作结果报告
      * @throws IOException 操作异常
      */
     public static String removeUnicodeBomInDir(String dirPath, List<String> extensions) throws IOException {
+        return removeUnicodeBomInDir(dirPath, extensions, null);
+    }
+
+    /**
+     * 移除目录下所有文件指定 UTF 编码的 BOM，连续叠加的多个会被循环删干净。
+     * 遵循 AI 规则（.aiignore/.aiwriterules/.aireadrules）
+     *
+     * @param dirPath     目录路径
+     * @param extensions  文件扩展名列表（如 ["java", "txt"]），为空则处理所有文件
+     * @param charsetName UTF 编码名，为空时默认 UTF-8
+     * @return 操作结果报告
+     * @throws IOException 操作异常
+     */
+    public static String removeUnicodeBomInDir(String dirPath, List<String> extensions,
+                                               String charsetName) throws IOException {
+        byte[] bom = bomBytesFor(charsetName);
+        if (bom == null) {
+            throw new IOException("不支持的字符集: " + charsetName
+                + "。仅支持 " + SUPPORTED_UTF_BOMS_TEXT + "。");
+        }
+        final String charsetLabel = normalizeUtfCharsetName(charsetName);
+        final String charsetNameFinal = charsetName;
         dirPath = FileUtils.normalizePath(dirPath);
         Path path = Workspace.resolve(dirPath);
 
@@ -4087,11 +4362,11 @@ public class FileTools {
                             skippedFiles.add(filePath + " (写保护)");
                             return;
                         }
-                        String result = removeUnicodeBom(filePath);
+                        String result = removeUnicodeBom(filePath, charsetNameFinal);
                         if (result.contains("【成功】")) {
                             processedFiles.add(filePath);
                         } else if (result.contains("【跳过】")) {
-                            skippedFiles.add(filePath + " (无BOM)");
+                            skippedFiles.add(filePath + " (无 " + charsetLabel + " BOM)");
                         } else {
                             errorFiles.add(filePath + " (" + result + ")");
                         }
@@ -4104,7 +4379,7 @@ public class FileTools {
         // 生成报告
         StringBuilder report = new StringBuilder();
         report.append("========================================\n");
-        report.append("目录移除 UTF-8 BOM 报告\n");
+        report.append("目录移除 ").append(charsetLabel).append(" BOM 报告\n");
         report.append("========================================\n\n");
         report.append("目录: ").append(dirPath).append("\n");
         if (extensions != null && !extensions.isEmpty()) {

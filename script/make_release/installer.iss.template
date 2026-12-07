@@ -1,0 +1,162 @@
+﻿; Template for the Inno Setup installer script.
+;
+; make_release_env.ps1 substitutes the eight placeholders declared in its own
+; header comment (package version, numeric file version, payload directory,
+; output directory, installer base name, icon path, Inno Setup languages
+; directory, default install directory), writes the result to
+; .release\.iss_files\<package>-installer.iss and compiles it with ISCC.
+; Do NOT compile this file directly: the placeholders are not valid values.
+;
+; Never write a placeholder marker inside this comment block: the substitution
+; is a plain text replace over the whole file, so a marker mentioned here would
+; be replaced as well and turn this documentation into a copy of the real paths.
+;
+; This file is UTF-8 WITH BOM. It contains Simplified Chinese text (application
+; name, shortcut labels, uninstall prompts) and Inno Setup needs the BOM to
+; decode it correctly on every version.
+;
+; Installer UI language: Simplified Chinese only.
+
+#define MyAppName "鸫楼桥鹊MCP服务器"
+#define MyAppExeName "start-http.exe"
+#define MyAppVersion "@@VERSION@@"
+#define MyAppPublisher "鸫楼桥鹊"
+#define MyAppURL "https://www.donglouqiaoque.com"
+#define MyAppId "{{8F3A2B71-5C4D-4E92-9A17-6D8B0C2E4F53}"
+#define SrcDir "@@SRCDIR@@"
+#define OutDir "@@OUTDIR@@"
+#define OutBase "@@OUTBASE@@"
+#define IconFile "@@ICONFILE@@"
+#define LangDir "@@LANGDIR@@"
+
+[Languages]
+Name: "chinesesimplified"; MessagesFile: "{#LangDir}\ChineseSimplified.isl"
+
+[Setup]
+AppId={#MyAppId}
+AppName={#MyAppName}
+AppVersion={#MyAppVersion}
+AppVerName={#MyAppName} {#MyAppVersion}
+AppPublisher={#MyAppPublisher}
+AppPublisherURL={#MyAppURL}
+AppSupportURL={#MyAppURL}
+AppUpdatesURL={#MyAppURL}
+VersionInfoVersion=@@FILEVERSION@@
+VersionInfoCompany={#MyAppPublisher}
+VersionInfoDescription={#MyAppName} 安装程序
+VersionInfoProductName={#MyAppName}
+VersionInfoProductVersion=@@FILEVERSION@@
+DefaultDirName=@@DEFAULTDIR@@
+DefaultGroupName={#MyAppName}
+DisableProgramGroupPage=yes
+PrivilegesRequired=admin
+PrivilegesRequiredOverridesAllowed=dialog
+OutputDir={#OutDir}
+OutputBaseFilename={#OutBase}
+SetupIconFile={#IconFile}
+UninstallDisplayName={#MyAppName} {#MyAppVersion}
+UninstallDisplayIcon={app}\start-http.exe
+Compression=lzma2/max
+SolidCompression=yes
+InternalCompressLevel=max
+LZMANumBlockThreads=4
+WizardStyle=modern
+ShowLanguageDialog=no
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+MinVersion=10.0
+LicenseFile={#SrcDir}\LICENSE
+
+[Files]
+Source: "{#SrcDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+
+[Icons]
+Name: "{group}\启动 {#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; IconFilename: "{app}\{#MyAppExeName}"; Comment: "启动 {#MyAppName}（HTTP 模式，默认端口 49129）"
+Name: "{group}\第三方许可清单"; Filename: "{app}\THIRD-PARTY-NOTICES.txt"
+Name: "{group}\打开安装目录"; Filename: "{app}"
+Name: "{group}\卸载 {#MyAppName}"; Filename: "{uninstallexe}"
+Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; IconFilename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
+
+[Tasks]
+Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "附加任务："
+
+[Run]
+Filename: "{app}\{#MyAppExeName}"; Description: "立即启动 {#MyAppName}"; Flags: postinstall nowait skipifsilent
+Filename: "{app}\THIRD-PARTY-NOTICES.txt"; Description: "查看第三方许可清单"; Flags: postinstall shellexec skipifsilent unchecked
+
+[UninstallDelete]
+; Files created at run time are NOT in the [Files] manifest, so Inno Setup
+; leaves them behind and the parent directory cannot be removed.
+; python\ : the interpreter writes __pycache__ under Lib\ and
+;           Lib\site-packages whenever a module is imported. Even though the
+;           service starts Python with -B, a manual run or a future code path
+;           can still produce bytecode caches, so wipe the whole tree.
+;           Nothing inside python\ belongs to the user.
+; java\   : jlink image, read-only at run time, wiped for the same reason.
+; libs\   : dependency jars, read-only at run time.
+Type: filesandordirs; Name: "{app}\python"
+Type: filesandordirs; Name: "{app}\java"
+Type: filesandordirs; Name: "{app}\libs"
+; Empty leftovers of the resource roots, removed only if already empty.
+Type: dirifempty; Name: "{app}\licenses"
+
+[Code]
+var
+  KeepUserData: Boolean;
+
+{ 卸载开始时询问是否保留运行期生成的数据。
+  是   = 删除 .dlqq 与 default_workspace
+  否   = 保留两者
+  取消 = 放弃卸载 }
+function InitializeUninstall(): Boolean;
+var
+  Answer: Integer;
+begin
+  Result := True;
+  KeepUserData := True;
+
+  Answer := MsgBox(
+    '是否保留程序在运行期间生成的用户数据？' + #13#10 + #13#10 +
+    '  .dlqq             缓存、日志、配置' + #13#10 +
+    '  default_workspace 工作区文件' + #13#10 + #13#10 +
+    '选择「是」保留数据（下次安装可直接沿用）。' + #13#10 +
+    '选择「否」连同数据一起删除。' + #13#10 +
+    '选择「取消」放弃卸载。',
+    mbConfirmation, MB_YESNOCANCEL);
+
+  if Answer = IDCANCEL then
+  begin
+    Result := False;
+    Exit;
+  end;
+
+  KeepUserData := (Answer = IDYES);
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  DataDir: String;
+  WorkspaceDir: String;
+begin
+  if CurUninstallStep = usPostUninstall then
+  begin
+    DataDir := ExpandConstant('{app}\.dlqq');
+    WorkspaceDir := ExpandConstant('{app}\default_workspace');
+
+    if KeepUserData then
+    begin
+      { 保留数据：只尝试删除空目录，不递归删除内容 }
+      RemoveDir(DataDir);
+      RemoveDir(WorkspaceDir);
+    end
+    else
+    begin
+      { 删除数据：递归删除整个目录树 }
+      DelTree(DataDir, True, True, True);
+      DelTree(WorkspaceDir, True, True, True);
+    end;
+
+    { 安装目录若已空则一并删除 }
+    RemoveDir(ExpandConstant('{app}'));
+  end;
+end;

@@ -570,7 +570,8 @@ public class AITools {
                     try {
                         Charset cs = Charset.forName(
                                 charset == null || charset.isEmpty() ? "UTF-8" : charset);
-                        List<String> fileLines = Files.readAllLines(Workspace.resolve(filePath), cs);
+                        List<String> fileLines = FileTools.readAllLinesWithoutBom(
+                                Workspace.resolve(filePath), cs, filePath);
                         int from = Math.max(1, startLine);
                         int to = endLine == -1 ? fileLines.size() : Math.min(fileLines.size(), endLine);
                         actual = from > to
@@ -592,7 +593,8 @@ public class AITools {
                     try {
                         Charset cs = Charset.forName(
                                 charset == null || charset.isEmpty() ? "UTF-8" : charset);
-                        List<String> all = Files.readAllLines(Workspace.resolve(filePath), cs);
+                        List<String> all = FileTools.readAllLinesWithoutBom(
+                                Workspace.resolve(filePath), cs, filePath);
                         int from = Math.max(1, startLine);
                         int to = endLine == -1 ? all.size() : Math.min(all.size(), endLine);
                         // 与实际执行逻辑保持一致：按 \\r?\\n 拆分，不保留末尾空行
@@ -3736,16 +3738,22 @@ public class AITools {
         extensionsProp.put("description", "文件扩展名列表（如 [\"java\", \"txt\"]），仅在目录模式下有效，为空则处理所有文件");
         properties.put("file_extensions", extensionsProp);
 
+        Map<String, Object> charsetProp = new HashMap<>();
+        charsetProp.put("type", "string");
+        charsetProp.put("description", "字符集（BOM 类型），默认 UTF-8；支持 UTF-8、UTF-16LE、UTF-16BE、UTF-32LE、UTF-32BE");
+        properties.put("charset", charsetProp);
+
         ToolInputSchema inputSchema = new ToolInputSchema(properties, Arrays.asList("path"));
 
         server.addTool("dlqq_add_unicode_bom",
-            "为指定文件或目录添加 UTF-8 BOM（字节顺序标记）。如果文件已有 BOM 则跳过，如果文件不存在则创建带 BOM 的新文件。目录模式下会递归处理所有文件，遵循 AI 规则（.aiignore/.aiwriterules/.aireadrules）过滤文件。",
+            "为指定文件或目录添加 BOM（字节顺序标记）。charset 指定 BOM 类型（默认 UTF-8），支持 UTF-8、UTF-16LE、UTF-16BE、UTF-32LE、UTF-32BE。已有同一种 BOM 时直接跳过、不重复添加；文件开头是另一种 UTF 编码的 BOM 时报错，避免叠加。文件不存在时创建带 BOM 的新文件。目录模式下会递归处理所有文件，遵循 AI 规则（.aiignore/.aiwriterules/.aireadrules）过滤文件。",
             inputSchema,
             arguments -> {
                 String path = (String) arguments.get("path");
                 Boolean isDirectory = parseBoolean(arguments.get("is_directory"), false);
                 @SuppressWarnings("unchecked")
                 List<String> extensions = (List<String>) arguments.get("file_extensions");
+                String charset = (String) arguments.get("charset");
 
                 if (path == null || path.trim().isEmpty()) {
                     return errorResult("路径不能为空");
@@ -3754,11 +3762,11 @@ public class AITools {
                 try {
                     if (isDirectory != null && isDirectory) {
                         // 目录模式
-                        String result = FileTools.addUnicodeBomInDir(path, extensions);
+                        String result = FileTools.addUnicodeBomInDir(path, extensions, charset);
                         return textResult(result);
                     } else {
                         // 单文件模式
-                        String result = FileTools.addUnicodeBom(path);
+                        String result = FileTools.addUnicodeBom(path, charset);
                         return textResult(result);
                     }
                 } catch (Exception e) {
@@ -3789,16 +3797,22 @@ public class AITools {
         extensionsProp.put("description", "文件扩展名列表（如 [\"java\", \"txt\"]），仅在目录模式下有效，为空则处理所有文件");
         properties.put("file_extensions", extensionsProp);
 
+        Map<String, Object> charsetProp = new HashMap<>();
+        charsetProp.put("type", "string");
+        charsetProp.put("description", "字符集（BOM 类型），默认 UTF-8；支持 UTF-8、UTF-16LE、UTF-16BE、UTF-32LE、UTF-32BE");
+        properties.put("charset", charsetProp);
+
         ToolInputSchema inputSchema = new ToolInputSchema(properties, Arrays.asList("path"));
 
         server.addTool("dlqq_remove_unicode_bom",
-            "移除指定文件或目录的 UTF-8 BOM（字节顺序标记）。如果文件没有 BOM 则跳过。目录模式下会递归处理所有文件，遵循 AI 规则（.aiignore/.aiwriterules/.aireadrules）过滤文件。",
+            "移除指定文件或目录的 BOM（字节顺序标记）。charset 指定 BOM 类型（默认 UTF-8），支持 UTF-8、UTF-16LE、UTF-16BE、UTF-32LE、UTF-32BE。文件开头连续叠加的多个 BOM 会在一次调用中全部删除。文件没有该 BOM 时跳过。目录模式下会递归处理所有文件，遵循 AI 规则（.aiignore/.aiwriterules/.aireadrules）过滤文件。",
             inputSchema,
             arguments -> {
                 String path = (String) arguments.get("path");
                 Boolean isDirectory = parseBoolean(arguments.get("is_directory"), false);
                 @SuppressWarnings("unchecked")
                 List<String> extensions = (List<String>) arguments.get("file_extensions");
+                String charset = (String) arguments.get("charset");
 
                 if (path == null || path.trim().isEmpty()) {
                     return errorResult("路径不能为空");
@@ -3807,11 +3821,11 @@ public class AITools {
                 try {
                     if (isDirectory != null && isDirectory) {
                         // 目录模式
-                        String result = FileTools.removeUnicodeBomInDir(path, extensions);
+                        String result = FileTools.removeUnicodeBomInDir(path, extensions, charset);
                         return textResult(result);
                     } else {
                         // 单文件模式
-                        String result = FileTools.removeUnicodeBom(path);
+                        String result = FileTools.removeUnicodeBom(path, charset);
                         return textResult(result);
                     }
                 } catch (Exception e) {

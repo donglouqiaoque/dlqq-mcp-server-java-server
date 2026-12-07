@@ -241,10 +241,15 @@ public class ImageTools {
         int q = 90;
         Object qObj = args.get("quality");
         if (qObj != null) {
-            try {
-                q = Integer.parseInt(String.valueOf(qObj).trim());
-            } catch (NumberFormatException ignored) {
-                // 非法值用默认
+            // JSON 数字经 Gson 解析后是 Double，直接 Integer.parseInt("80.0") 会失败
+            if (qObj instanceof Number number) {
+                q = number.intValue();
+            } else {
+                try {
+                    q = (int) Double.parseDouble(String.valueOf(qObj).trim());
+                } catch (NumberFormatException ignored) {
+                    // 非法值用默认
+                }
             }
         }
         q = Math.max(1, Math.min(100, q));

@@ -4,6 +4,7 @@ import com.donglouqiaoque.dlqqmcpserver.mcp.protocol.McpSchema.CallToolResult;
 import com.donglouqiaoque.dlqqmcpserver.mcp.protocol.McpSchema.ToolContent;
 import com.donglouqiaoque.dlqqmcpserver.mcp.protocol.McpSchema.ToolInputSchema;
 import com.donglouqiaoque.dlqqmcpserver.mcp.server.McpServer;
+import com.donglouqiaoque.dlqqmcpserver.mcp.policy.ToolTimeoutContext;
 import com.donglouqiaoque.dlqqmcpserver.utils.Workspace;
 
 import javax.swing.*;
@@ -16,6 +17,11 @@ import java.util.concurrent.*;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.io.File;
+import java.io.FileOutputStream;
+import java.io.OutputStreamWriter;
+import java.io.Writer;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * 命令执行工具 - 执行命令行指令（需要用户审批）
@@ -26,9 +32,15 @@ public class RunCommandTools {
     private static final int DEFAULT_TIMEOUT = 60;
     // 最大超时时间（秒）
     private static final int MAX_TIMEOUT = 600;
-    // 确认框等待用户审批的超时时间（秒）：到点自动取消，不执行命令
-    // 取 50 秒，确保早于 MCP 客户端默认的 60 秒工具超时，先返回明确的“用户未批准”
-    private static final int APPROVAL_TIMEOUT_SECONDS = 50;
+    // 转后台相对工具总超时预留的秒数：用于登记后台、写日志并返回结果。
+    // 等待时间若不留这个余量，外层的工具总超时会先中断调用，转后台来不及执行。
+    private static final int BACKGROUND_MARGIN_SECONDS = 8;
+    // 审批倒计时的上限（秒）
+    private static final int APPROVAL_TIMEOUT_MAX_SECONDS = 300;
+    // 审批倒计时的下限（秒）：总超时快耗尽时仍给用户一点反应时间
+    private static final int APPROVAL_TIMEOUT_MIN_SECONDS = 5;
+    // 审批倒计时相对工具总超时预留的秒数：用于执行命令与返回结果
+    private static final int APPROVAL_TIMEOUT_RESERVE_SECONDS = 5;
 
     /** 最近一次审批是否因倒计时结束（用户未点按钮）而失败 */
     private static volatile boolean lastApprovalTimedOut = false;
@@ -200,19 +212,11 @@ public class RunCommandTools {
                     workingDir = Workspace.resolve(workingDir).toString();
                 }
 
-                int timeout = DEFAULT_TIMEOUT;
-                Object timeoutObj = params.get("timeout");
-                if (timeoutObj != null) {
-                    try {
-                        timeout = Integer.parseInt(String.valueOf(timeoutObj));
-                        if (timeout < 1) {
-                            timeout = DEFAULT_TIMEOUT;
-                        } else if (timeout > MAX_TIMEOUT) {
-                            timeout = MAX_TIMEOUT;
-                        }
-                    } catch (NumberFormatException e) {
-                        // 使用默认值
-                    }
+                int timeout = parseSeconds(params.get("timeout"), DEFAULT_TIMEOUT);
+                if (timeout < 1) {
+                    timeout = DEFAULT_TIMEOUT;
+                } else if (timeout > MAX_TIMEOUT) {
+                    timeout = MAX_TIMEOUT;
                 }
 
                 boolean noWait = false;
@@ -221,12 +225,14 @@ public class RunCommandTools {
                     noWait = Boolean.parseBoolean(String.valueOf(noWaitObj).trim());
                 }
 
-                // 显示确认对话框
-                boolean approved = showApprovalDialog(command, workingDir, timeout, noWait);
+                // 显示确认对话框（倒计时与工具总超时同量级）
+                int approvalSeconds = approvalTimeoutSeconds();
+                boolean approved = showApprovalDialog(command, workingDir, timeout, noWait,
+                        shellLabel(SHELL_CMD), approvalSeconds);
 
                 if (!approved) {
                     return createErrorResult(lastApprovalTimedOut
-                            ? "用户超时未批准（审批倒计时 " + APPROVAL_TIMEOUT_SECONDS + " 秒内未点击），命令未执行"
+                            ? "用户超时未批准（审批倒计时 " + approvalSeconds + " 秒内未点击），命令未执行"
                             : "用户取消了命令执行");
                 }
 
@@ -288,31 +294,24 @@ public class RunCommandTools {
                 workingDir = Workspace.resolve(workingDir).toString();
             }
 
-            int timeout = DEFAULT_TIMEOUT;
-            Object timeoutObj = params.get("timeout");
-            if (timeoutObj != null) {
-                try {
-                    timeout = Integer.parseInt(String.valueOf(timeoutObj));
-                    if (timeout < 1) {
-                        timeout = DEFAULT_TIMEOUT;
-                    } else if (timeout > MAX_TIMEOUT) {
-                        timeout = MAX_TIMEOUT;
-                    }
-                } catch (NumberFormatException e) {
-                    // 使用默认值
-                }
+            int timeout = parseSeconds(params.get("timeout"), DEFAULT_TIMEOUT);
+            if (timeout < 1) {
+                timeout = DEFAULT_TIMEOUT;
+            } else if (timeout > MAX_TIMEOUT) {
+                timeout = MAX_TIMEOUT;
             }
-
             boolean noWait = false;
             Object noWaitObj = params.get("no_wait");
             if (noWaitObj != null) {
                 noWait = Boolean.parseBoolean(String.valueOf(noWaitObj).trim());
             }
 
-            boolean approved = showApprovalDialog(command, workingDir, timeout, noWait, shellLabel);
+            int approvalSeconds = approvalTimeoutSeconds();
+            boolean approved = showApprovalDialog(command, workingDir, timeout, noWait,
+                    shellLabel, approvalSeconds);
             if (!approved) {
                 return createErrorResult(lastApprovalTimedOut
-                        ? "用户超时未批准（审批倒计时 " + APPROVAL_TIMEOUT_SECONDS + " 秒内未点击），命令未执行"
+                        ? "用户超时未批准（审批倒计时 " + approvalSeconds + " 秒内未点击），命令未执行"
                         : "用户取消了命令执行");
             }
             return executeCommand(command, workingDir, timeout, noWait, shell);
@@ -323,11 +322,11 @@ public class RunCommandTools {
      * 显示用户确认对话框
      */
     private static boolean showApprovalDialog(String command, String workingDir, int timeout, boolean noWait) {
-        return showApprovalDialog(command, workingDir, timeout, noWait, null);
+        return showApprovalDialog(command, workingDir, timeout, noWait, null, approvalTimeoutSeconds());
     }
 
     private static boolean showApprovalDialog(String command, String workingDir, int timeout, boolean noWait,
-                                              String shellLabel) {
+                                              String shellLabel, int approvalSeconds) {
         // 使用 CountDownLatch 等待用户点击按钮（invokeAndWait 在 setVisible 后立即返回，无法等待用户操作）
         final boolean[] result = { false };
         final boolean[] timedOut = { false };
@@ -422,10 +421,10 @@ public class RunCommandTools {
                 executeButton.setForeground(Color.WHITE);
                 executeButton.setFocusPainted(false);
 
-                JLabel countdownLabel = new JLabel("审批倒计时: 剩余 " + APPROVAL_TIMEOUT_SECONDS
+                JLabel countdownLabel = new JLabel("审批倒计时: 剩余 " + approvalSeconds
                         + " 秒（到点自动取消，不执行）");
                 countdownLabel.setForeground(new Color(220, 120, 0));
-                final int[] remaining = { APPROVAL_TIMEOUT_SECONDS };
+                final int[] remaining = { approvalSeconds };
                 final javax.swing.Timer countdownTimer = new javax.swing.Timer(1000, null);
                 countdownTimer.addActionListener(e -> {
                     remaining[0]--;
@@ -501,8 +500,8 @@ public class RunCommandTools {
                 countdownTimer.start();
             });
 
-            // 阻塞等待用户点击；最多等 APPROVAL_TIMEOUT_SECONDS + 5 秒兜底
-            latch.await(APPROVAL_TIMEOUT_SECONDS + 5L, TimeUnit.SECONDS);
+            // 阻塞等待用户点击；最多等审批倒计时 + 5 秒兜底
+            latch.await(approvalSeconds + 5L, TimeUnit.SECONDS);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             lastApprovalTimedOut = false;
@@ -614,51 +613,81 @@ public class RunCommandTools {
             // 控制台输出编码：Windows 下通常是本地编码（如 GBK），不能按 UTF-8 硬解
             final String consoleCharset = consoleCharset();
 
-            // 使用 Future 来超时控制
-            ExecutorService executor = Executors.newSingleThreadExecutor();
-            Future<StringBuilder> future = executor.submit(() -> {
-                StringBuilder output = new StringBuilder();
-                try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream(), consoleCharset))) {
+            // 输出读取线程：每行同时写进 StringBuilder 与执行窗口。
+            // 超时转后台后由同一线程继续把后续输出写入后台日志，
+            // 整个生命周期只有一个读者，不会和后台读泵争抢同一个流。
+            final StringBuilder output = new StringBuilder();
+            final Object outputLock = new Object();
+            final AtomicReference<Writer> bgLogRef = new AtomicReference<>();
+
+            Thread readerThread = new Thread(() -> {
+                Writer bgLog = null;
+                try (BufferedReader reader = new BufferedReader(
+                        new InputStreamReader(process.getInputStream(), consoleCharset))) {
                     String line;
                     while ((line = reader.readLine()) != null) {
-                        output.append(line).append("\n");
+                        synchronized (outputLock) {
+                            output.append(line).append("\n");
+                        }
                         if (window != null) {
                             window.append(line + "\n");
                         }
+                        Writer current = bgLogRef.get();
+                        if (current != null && current != bgLog) {
+                            bgLog = current;
+                        }
+                        if (bgLog != null) {
+                            try {
+                                bgLog.write(line);
+                                bgLog.write("\n");
+                                bgLog.flush();
+                            } catch (IOException ignored) {
+                                // 后台日志写失败不影响命令本身
+                            }
+                        }
+                    }
+                } catch (IOException ignored) {
+                    // 进程被终止或窗口关闭时读取中断，属正常情况
+                } finally {
+                    Writer current = bgLogRef.get();
+                    if (current != null) {
+                        try {
+                            current.close();
+                        } catch (IOException ignored) {
+                            // 关闭失败无需处理
+                        }
                     }
                 }
-                return output;
-            });
+            }, "dlqq-cmd-output-" + process.pid());
+            readerThread.setDaemon(true);
+            readerThread.start();
 
-            StringBuilder output;
-            boolean timedOut = false;
-
+            // 等待进程结束；超时后不中断进程，改为转交后台继续运行。
+            // 等待时间必须短于框架剩余时间，否则外层会先中断本次调用，
+            // 转后台那段根本来不及执行，进程会变成没人管理的孤儿。
+            int waitSeconds = effectiveWaitSeconds(timeout);
+            boolean finished;
             try {
-                output = future.get(timeout, TimeUnit.SECONDS);
-            } catch (TimeoutException e) {
-                process.destroyForcibly();
-                timedOut = true;
-                output = new StringBuilder("命令执行超时（" + timeout + "秒）\n");
-                // 尝试获取已输出的内容
-                try {
-                    output.append(future.get(2, TimeUnit.SECONDS));
-                } catch (Exception ex) {
-                    // 忽略
-                }
-            } finally {
-                executor.shutdown();
-            }
-
-            // 等待进程结束（如果还未结束）
-            int exitCode = -1;
-            try {
-                if (!timedOut) {
-                    exitCode = process.waitFor();
-                }
+                finished = process.waitFor(waitSeconds, TimeUnit.SECONDS);
             } catch (InterruptedException e) {
-                // 忽略
+                Thread.currentThread().interrupt();
+                finished = !process.isAlive();
             }
 
+            if (!finished) {
+                return toBackground(command, workingDir, waitSeconds, shell, process,
+                    output, outputLock, bgLogRef, window);
+            }
+
+            // 进程已结束：给读线程一点时间把缓冲里的最后几行读完
+            try {
+                readerThread.join(2000);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+
+            int exitCode = process.exitValue();
+            final boolean timedOut = false;
             // 收尾：更新窗口状态、注销子进程
             if (window != null) {
                 window.finish(timedOut, exitCode);
@@ -688,6 +717,144 @@ public class RunCommandTools {
             return createErrorResult("执行命令失败: " + e.getMessage());
         } catch (Exception e) {
             return createErrorResult("未知错误: " + e.getMessage());
+        }
+    }
+
+    /**
+     * 超时后把仍在运行的进程转交后台管理。
+     *
+     * <p>进程不会被中断：输出读取线程继续把后续输出写入后台日志文件，
+     * 进程退出时由 {@code onExit} 更新后台记录状态。返回的是成功结果，
+     * 因为命令仍在正常运行，只是观察方式从「等待完成」变成「查后台」。</p>
+     *
+     * @param command    原始命令
+     * @param workingDir 工作目录
+     * @param timeout    触发的超时秒数
+     * @param shell      执行器类型
+     * @param process    仍在运行的进程
+     * @param output     超时前已捕获的输出
+     * @param outputLock 输出累加的锁对象
+     * @param bgLogRef   后台日志写入器引用，读取线程据此继续追加
+     * @param window     执行窗口
+     * @return 说明已转后台的调用结果
+     */
+    private static CallToolResult toBackground(String command, String workingDir, int timeout,
+                                               String shell, Process process, StringBuilder output,
+                                               Object outputLock, AtomicReference<Writer> bgLogRef,
+                                               CommandWindow window) {
+        BackgroundPrograms.Entry entry =
+            BackgroundPrograms.register(process, shell, command, workingDir);
+        BackgroundPrograms.attach(entry, window);
+
+        // 把超时前已捕获的输出补写进日志，之后由读取线程继续追加
+        try {
+            Writer writer = new OutputStreamWriter(
+                new FileOutputStream(entry.logFile, true), StandardCharsets.UTF_8);
+            synchronized (outputLock) {
+                if (output.length() > 0) {
+                    writer.write(output.toString());
+                    writer.flush();
+                }
+            }
+            bgLogRef.set(writer);
+        } catch (IOException ignored) {
+            // 日志文件打不开时后台仍可运行，只是没有日志可查
+        }
+
+        // 进程结束后更新后台记录状态
+        process.onExit().thenRun(() ->
+            BackgroundPrograms.markFinished(entry, process.exitValue()));
+
+        if (window != null) {
+            window.showBackground(String.valueOf(process.pid()));
+        }
+
+        StringBuilder r = new StringBuilder();
+        r.append("【命令等待超时，已转为后台继续运行】\n");
+        r.append("等待上限: ").append(timeout).append(" 秒\n");
+        r.append("ID: ").append(entry.id).append("\n");
+        r.append("命令: ").append(command).append("\n");
+        if (workingDir != null && !workingDir.isEmpty()) {
+            r.append("工作目录: ").append(workingDir).append("\n");
+        }
+        r.append("进程号(PID): ").append(process.pid()).append("\n");
+        r.append("日志文件: ").append(entry.logFile.getAbsolutePath()).append("\n");
+        synchronized (outputLock) {
+            r.append("\n===== 超时前已输出 =====\n");
+            r.append(output.length() > 0 ? output.toString() : "(无输出)");
+        }
+        r.append("\n说明: 进程未被中断，仍在后台运行。用 ")
+            .append(backgroundToolPrefix(shell))
+            .append("_list 查看状态、")
+            .append(backgroundToolPrefix(shell))
+            .append("_log 读取最新输出、")
+            .append(backgroundToolPrefix(shell))
+            .append("_kill 终止进程。");
+        return createSuccessResult(r.toString());
+    }
+
+    /**
+     * 审批倒计时秒数。
+     *
+     * <p>取工具总超时的剩余时间减去预留量，并限制在上下限之间。原来固定 50 秒，
+     * 让设置了 {@code tool_timeout_seconds} 的长任务也得在 50 秒内点确认；
+     * 现在倒计时与总超时同量级，短超时命令仍然只给很短的反应时间。</p>
+     *
+     * @return 审批窗口倒计时秒数
+     */
+    private static int approvalTimeoutSeconds() {
+        int remaining = ToolTimeoutContext.remainingSeconds();
+        int budget = remaining - APPROVAL_TIMEOUT_RESERVE_SECONDS;
+        if (budget < APPROVAL_TIMEOUT_MIN_SECONDS) {
+            budget = APPROVAL_TIMEOUT_MIN_SECONDS;
+        }
+        return Math.min(budget, APPROVAL_TIMEOUT_MAX_SECONDS);
+    }
+
+    /**
+     * 命令等待上限：取调用方给的 {@code timeout} 与框架剩余时间的较小值。
+     *
+     * <p>若直接按 {@code timeout} 等待，框架会在工具总超时到点时中断本次调用，
+     * 转后台逻辑来不及执行，进程就变成没有任何记录的孤儿进程。</p>
+     *
+     * @param timeout 调用方给的命令超时（秒）
+     * @return 实际等待秒数，至少 1 秒
+     */
+    private static int effectiveWaitSeconds(int timeout) {
+        int remaining = ToolTimeoutContext.remainingSeconds();
+        int budget = remaining - BACKGROUND_MARGIN_SECONDS;
+        if (budget < 1) {
+            budget = 1;
+        }
+        return Math.min(timeout, budget);
+    }
+
+    /**
+     * 把 JSON 数值参数解析成整数秒。
+     *
+     * <p>Gson 会把 JSON 里的数字解析成 {@code Double}，因此
+     * {@code Integer.parseInt(String.valueOf(x))} 对 {@code 3.0} 会抛异常并静默回落到默认值，
+     * 让调用方传入的超时形同虚设。这里统一按 {@link Number} 或浮点解析后取整。</p>
+     *
+     * @param raw      JSON 原始参数值，可为 {@code null}
+     * @param fallback 解析失败或为空时的回退值
+     * @return 解析出的整数秒
+     */
+    private static int parseSeconds(Object raw, int fallback) {
+        if (raw == null) {
+            return fallback;
+        }
+        if (raw instanceof Number number) {
+            return number.intValue();
+        }
+        String text = String.valueOf(raw).trim();
+        if (text.isEmpty()) {
+            return fallback;
+        }
+        try {
+            return (int) Double.parseDouble(text);
+        } catch (NumberFormatException e) {
+            return fallback;
         }
     }
 

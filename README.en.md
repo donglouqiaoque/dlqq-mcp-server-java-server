@@ -100,7 +100,24 @@ Output (the version comes from `pom.xml` `<revision>`):
 ├── bin\    release payload
 ├── zip\    dmsjs-<version>-win-x86_64-bin.tar.xz
 └── exe\    dmsjs-<version>-win-x86_64-installer.exe
+
+.release\.iss_files\
+└── dmsjs-<version>-installer.iss   generated script handed to ISCC
 ```
+
+The `.iss` is **not a source file you maintain by hand**, and it is not embedded in the script
+either: it is generated from `script\make_release\installer.iss.template`. The template holds
+the Simplified Chinese UI text plus `@@VERSION@@`, `@@SRCDIR@@`, `@@ICONFILE@@` and other
+placeholders; at step 13 the script reads it, substitutes the current version and paths, writes
+the result to `.release\.iss_files\` and compiles it with ISCC immediately.
+
+The split exists for two reasons:
+
+- `make_release_env.ps1` must stay **pure ASCII** (PowerShell 5.1 decodes a BOM-less script with
+  the ANSI code page, which would garble Chinese), so the localized text has to live in a
+  separate file;
+- the installer wording can then be edited, diffed and reviewed like any other file instead of
+  hiding inside a long PowerShell string.
 
 The installer defaults to `D:\Soft\dlqq\dmsjs\<version>`. The application name shown by the
 installer, the Start-menu entries and the desktop shortcut are all **"鸫楼桥鹊MCP服务器"**
@@ -439,8 +456,19 @@ Levels: `chat` < `readonly` < `approval` < `highrisk` < `full` < `custom`.
   empty schema, so the server allows it for them directly; `dlqq_run_command` / `dlqq_run_powershell` /
   `dlqq_run_pwsh` declare `no_wait` in their own schemas. Every other tool rejects `no_wait` as an unknown
   argument (`INVALID_ARGUMENT`); `tool_timeout_seconds` remains universal across all tools;
-- On timeout the approval window is closed, execution is aborted and a clear error is returned;
-- Every approval window counts down the remaining tool time and auto-closes on timeout.
+- Only an **approval-window** timeout closes the window, aborts execution and returns a clear error;
+  a **command or script** timeout no longer terminates the process (see the next item);
+- **Commands and scripts share one timeout behaviour**: the wait limit is first clamped to
+  `min(configured value, tool total timeout remaining - 8 s)` — for the `timeout` of `dlqq_run_command` /
+  `dlqq_run_powershell` / `dlqq_run_pwsh`, and for a script tool's wait limit (270 s for build/flash tools,
+  40 s otherwise). Without the clamp the outer total timeout interrupts the call before the hand-off runs,
+  leaving an unmanaged orphan. On expiry the tool registers the process in the background table and returns
+  "handed to the background" with the background ID, PID and log path. The process keeps running, later
+  output goes to that log, and the record becomes `completed` / `failed` on exit; inspect or kill it with
+  `dlqq_get_command_list` / `_log` / `_kill`;
+- The approval countdown is `min(tool total timeout remaining - 5 s, 300 s)` rather than a fixed 50 s, and
+  auto-closes on timeout. Long tasks that set `tool_timeout_seconds` therefore get to confirm in the same
+  order of magnitude.
 
 ## Runtime directory (single global .dlqq)
 
@@ -784,8 +812,8 @@ Parameter lists below: `name` = required, `[name]` = optional. Path parameters a
 |------|------------|-------|
 | `dlqq_read_bin_file` | `file_path`*, `[start_byte]`, `[end_byte]`, `[read_bytes]` | Returns hex text |
 | `dlqq_write_bin_file` | `file_path`*, `hex_content`*, `[append]` | Hex text → binary; spaces/newlines allowed |
-| `dlqq_add_unicode_bom` | `path`*, `[is_directory]`, `[file_extensions]` | Recursive in directory mode; skips existing BOM |
-| `dlqq_remove_unicode_bom` | `path`*, `[is_directory]`, `[file_extensions]` | Removes UTF-8 BOM |
+| `dlqq_add_unicode_bom` | `path`*, `[is_directory]`, `[file_extensions]`, `[charset]` | Recursive in directory mode; skips an existing same-kind BOM; `charset` selects the BOM type (default UTF-8) |
+| `dlqq_remove_unicode_bom` | `path`*, `[is_directory]`, `[file_extensions]`, `[charset]` | Recursive in directory mode; removes every stacked BOM in one call |
 
 ### Search tools (4)
 
@@ -923,7 +951,7 @@ Notes:
 
 | Tool | Parameters | Notes |
 |------|------------|-------|
-| `dlqq_run_command` | `command`*, `[working_dir]`, `[timeout]`, `[no_wait]` | Runs through `cmd /c` (or `sh -c`); JFrame confirmation before execution; `no_wait=true` starts it in the background and returns the PID and log path immediately |
+| `dlqq_run_command` | `command`*, `[working_dir]`, `[timeout]`, `[no_wait]` | Runs through `cmd /c` (or `sh -c`); JFrame confirmation before execution; `no_wait=true` starts it in the background and returns the PID and log path immediately; when `timeout` expires the process is **not killed** but handed to the background registry and the result reports the background ID, PID and log path |
 | `dlqq_run_powershell` | `command`*, `[working_dir]`, `[timeout]`, `[no_wait]` | Runs through `powershell.exe` (Windows PowerShell 5.1); JFrame confirmation; same parameters as `dlqq_run_command` |
 | `dlqq_run_pwsh` | `command`*, `[working_dir]`, `[timeout]`, `[no_wait]` | Runs through `pwsh.exe` (PowerShell 7+); JFrame confirmation; same parameters as `dlqq_run_command` |
 
@@ -1057,8 +1085,29 @@ Gitignore-style syntax (`*.log`, `build/`, `/config.txt`, `!important.log`, `**/
 
 ## BOM tools in detail
 
-- `dlqq_add_unicode_bom` — adds a UTF-8 BOM (`EF BB BF`) to files; skips files that already have one; creates the file if missing. In directory mode it recurses and filters by `file_extensions`.
-- `dlqq_remove_unicode_bom` — removes the BOM when present; directory mode is recursive.
+Both tools take an optional `charset` argument that selects the BOM type (default `UTF-8`):
+
+| Charset | BOM bytes |
+|---|---|
+| `UTF-8` (default) | `EF BB BF` |
+| `UTF-16LE` | `FF FE` |
+| `UTF-16BE` | `FE FF` |
+| `UTF-32LE` | `FF FE 00 00` |
+| `UTF-32BE` | `00 00 FE FF` |
+
+`UTF8`, `utf_16le`, `Unicode` (same as `UTF-16LE`) and `Unicode(UTF-16 LE)` are also accepted.
+Byte-order-less `UTF-16` / `UTF-32` are treated as big-endian. UTF-7 is rejected because its BOM
+depends on the following character (ASCII needs an extra `0x2D`); UTF-1, UTF-EBCDIC, SCSU and
+BOCU-1 are obsolete or outside the Unicode standard.
+
+- `dlqq_add_unicode_bom` — adds the selected BOM to files; creates the file if missing. A file that
+  already starts with the same BOM is skipped. A file that starts with a **different** UTF BOM is
+  rejected instead of stacking two conflicting markers; remove the existing one first with
+  `dlqq_remove_unicode_bom` and the matching `charset`. In directory mode it recurses and filters by
+  `file_extensions`.
+- `dlqq_remove_unicode_bom` — removes every leading occurrence of the selected BOM in one call, so a
+  file damaged by repeated stacked BOMs is cleaned without invoking the tool repeatedly. Files
+  without that BOM are skipped; directory mode is recursive.
 - Both respect `.aiignore/.aiwriterules/.aireadrules`.
 
 ## Known limitations

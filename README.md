@@ -217,11 +217,14 @@ BLE 的 UI 已用 **Java Swing** 重写并并入控制台窗口；Python 仅保�
 
 | 工具名称 | 描述 |
 |---------|------|
-| `dlqq_add_unicode_bom` | 为文件或目录下的文件添加UTF-8 BOM（Unicode字节顺序标记） |
-| `dlqq_remove_unicode_bom` | 从文件或目录下的文件移除UTF-8 BOM |
+| `dlqq_add_unicode_bom` | 为文件或目录下的文件添加 BOM（Unicode 字节顺序标记），`charset` 可指定 BOM 类型 |
+| `dlqq_remove_unicode_bom` | 从文件或目录下的文件移除 BOM，连续叠加的多个一次删干净 |
 
 **说明**：
 - 支持单文件或整个目录处理
+- `charset` 指定 BOM 类型（默认 UTF-8），支持 `UTF-8`、`UTF-16LE`、`UTF-16BE`、`UTF-32LE`、`UTF-32BE`
+- 添加时已有同一种 BOM 直接跳过；文件开头是另一种 UTF 编码的 BOM 时报错，不会叠加两段冲突的 BOM
+- 移除时循环删除，一次调用清掉所有叠加的 BOM
 - 目录处理时遵循AI规则文件（`.aiignore`），跳过被忽略的文件
 - 文件读写操作保持BOM状态：原文件有BOM则保留，无BOM则不添加
 
@@ -568,8 +571,21 @@ powershell -NoProfile -ExecutionPolicy Bypass -File script\make_release\make_rel
 ├── bin\    发行内容
 ├── zip\    dmsjs-<版本>-win-x86_64-bin.tar.xz
 └── exe\    dmsjs-<版本>-win-x86_64-installer.exe
+
+.release\.iss_files\
+└── dmsjs-<版本>-installer.iss   生成后交给 ISCC 编译的安装脚本
 ```
 
+安装脚本 `.iss` **不是需要手写的源文件**，也不是脚本里内嵌的文本：它由模板
+`script\make_release\installer.iss.template` 生成。模板里保存简体中文的安装界面文案与
+`@@VERSION@@`、`@@SRCDIR@@`、`@@ICONFILE@@` 等占位符；脚本运行到第 13 步时读取模板、
+按当前版本号与路径替换占位符，写入 `.release\.iss_files\` 后立即交给 ISCC 编译。
+
+这样拆分有两个原因：
+
+- `make_release_env.ps1` 必须保持**纯 ASCII**（PowerShell 5.1 用 ANSI 代码页解码无 BOM 的脚本，
+  中文会乱码），所以中文文案只能放在单独的模板文件里；
+- 安装界面文案可以像普通文件一样编辑、比对与评审，不必在 PowerShell 的长字符串里改。
 安装包默认装到 `D:\Soft\dlqq\dmsjs\<版本>`；安装程序里显示的应用名、开始菜单项与桌面快捷方式名都是
 **「鸫楼桥鹊MCP服务器」**（卸载项为「卸载 鸫楼桥鹊MCP服务器」），图标取自 `start-http.exe`。
 
@@ -2608,19 +2624,43 @@ settings.json
 
 ### 97. dlqq_add_unicode_bom
 
-为文件或目录下的文件添加UTF-8 BOM。
+为文件或目录下的文件添加 BOM（Unicode 字节顺序标记）。
 
 **参数**：
 - `path` (string, 必需): 文件或目录路径
 - `is_directory` (boolean, 可选): 是否为目录，默认false
 - `file_extensions` (array, 可选): 目录模式下处理的文件扩展名列表，如 `["java", "txt", "md"]`
+- `charset` (string, 可选): BOM 类型，默认 `UTF-8`
+
+**支持的字符集**：
+
+| 字符集 | BOM 字节 |
+|---|---|
+| `UTF-8`（默认） | `EF BB BF` |
+| `UTF-16LE` | `FF FE` |
+| `UTF-16BE` | `FE FF` |
+| `UTF-32LE` | `FF FE 00 00` |
+| `UTF-32BE` | `00 00 FE FF` |
+
+配套写法也能识别：`UTF8`、`utf_16le`、`Unicode`（等同 `UTF-16LE`）、`Unicode(UTF-16 LE)`。
+不带字节序的 `UTF-16` / `UTF-32` 按大端处理。
+
+UTF-7 的 BOM 依赖其后的第一个字符（后接 ASCII 时还要多一个 `0x2D`），
+UTF-1 / UTF-EBCDIC / SCSU / BOCU-1 已废弃或不属于 Unicode 标准编码，均不支持。
 
 **示例**：
 ```json
-// 为单个文件添加BOM
+// 为单个文件添加 UTF-8 BOM
 {
   "path": "src/main.java",
   "is_directory": false
+}
+
+// 为单个文件添加 UTF-16LE BOM
+{
+  "path": "src/main.ps1",
+  "is_directory": false,
+  "charset": "UTF-16LE"
 }
 
 // 为目录下所有.java和.txt文件添加BOM
@@ -2632,17 +2672,21 @@ settings.json
 ```
 
 **说明**：
-- 已带BOM的文件不会被重复添加
+- 已带同一种 BOM 的文件不会被重复添加
+- 文件开头已有**另一种** UTF 编码的 BOM 时报错，不会叠加两段冲突的 BOM；
+  需先用 `dlqq_remove_unicode_bom` 按原编码移除
+- 文件不存在时创建新文件，并以该 BOM 开头
 - 目录处理时遵循 `.aiignore` 规则，跳过被忽略的文件
 
 ### 98. dlqq_remove_unicode_bom
 
-从文件或目录下的文件移除UTF-8 BOM。
+从文件或目录下的文件移除 BOM，文件开头连续叠加的多个会在一次调用中全部删除。
 
 **参数**：
 - `path` (string, 必需): 文件或目录路径
 - `is_directory` (boolean, 可选): 是否为目录，默认false
 - `file_extensions` (array, 可选): 目录模式下处理的文件扩展名列表，如 `["java", "txt", "md"]`
+- `charset` (string, 可选): BOM 类型，默认 `UTF-8`，可选值与添加时相同
 
 **示例**：
 ```json
@@ -2650,6 +2694,13 @@ settings.json
 {
   "path": "src/main.java",
   "is_directory": false
+}
+
+// 移除 UTF-16BE BOM
+{
+  "path": "src/main.ps1",
+  "is_directory": false,
+  "charset": "UTF-16BE"
 }
 
 // 从目录下所有.java和.txt文件移除BOM
@@ -2661,7 +2712,8 @@ settings.json
 ```
 
 **说明**：
-- 不带BOM的文件会被跳过
+- 循环删除：文件开头有 N 个叠加的 BOM 时一次全部清除，不需要反复调用
+- 不带该 BOM 的文件会被跳过
 - 目录处理时遵循 `.aiignore` 规则，跳过被忽略的文件
 
 ### 99. dlqq_calculator_math
@@ -2840,7 +2892,7 @@ settings.json
 **参数**：
 - `command` (string, 必需): 要执行的命令行指令，如 `"echo Hello World"`, `"dir"`, `"java -version"`
 - `working_dir` (string, 可选): 工作目录，命令将在该目录下执行
-- `timeout` (integer, 可选): 超时时间（秒），默认60秒，最大600秒；`no_wait=true` 时无效
+- `timeout` (integer, 可选): 等待命令结束的时间（秒），默认60秒，最大600秒；`no_wait=true` 时无效。**超时不会中断进程**，而是自动转为后台继续运行
 - `no_wait` (boolean, 可选): 是否不等待命令执行结束，默认 `false`。`true` = 后台启动并立即返回 PID 与日志路径，输出写入 `<工作区>\.dlqq\cache\run_command_<时间戳>.log`
 
 **示例**：
@@ -2871,8 +2923,10 @@ settings.json
 - 确认对话框会显示完整的命令、工作目录和超时时间
 - 用户可以选择"执行命令"或"取消"
 - Windows 使用 `cmd /c` 执行，Linux/Mac 使用 `sh -c` 执行
-- 命令超时后会强制终止进程
-- 返回结果包含：命令、工作目录、退出码、状态、输出内容
+- **命令超时后自动转为后台进程，不再中断**：`timeout` 到点时进程仍在运行，
+  工具会把它登记到后台程序表并立即返回，结果里包含后台 ID、PID 与日志文件路径；
+  后续输出继续写入该日志，用 `dlqq_get_command_list` / `_log` / `_kill` 查看与管理
+- 返回结果包含：命令、工作目录、退出码、状态、输出内容；超时转后台时改为返回后台信息与超时前已捕获的输出
 
 ## 权限与超时
 
@@ -2916,8 +2970,18 @@ settings.json
 - **运行/调试类脚本工具默认按 `no_wait=true` 后台执行**（`dlqq_run_project`、`dlqq_debug_project`、`dlqq_build_run_project`、`dlqq_build_debug_project`、`dlqq_rebuild_run_project`、`dlqq_rebuild_debug_project`），立即返回、不设总超时；显式传 `no_wait=false` 可强制前台执行；
 - 可通过请求指定：`params._meta["dlqq/toolTimeoutSeconds"]` 或参数 `tool_timeout_seconds`（优先级高于上述默认值）；
 - `no_wait` **只对后台运行类放行**：上述 6 个运行/调试类脚本工具（schema 为空）由服务端直接允许，`dlqq_run_command` / `dlqq_run_powershell` / `dlqq_run_pwsh` 在自己的 schema 里声明了 `no_wait`；其余工具一律不接受 `no_wait`，传入会按未知参数报 `INVALID_ARGUMENT`（`tool_timeout_seconds` 则对所有工具通用）；
-- 超时处理：**立即关闭审批窗口、中断工具执行并返回明确错误**；
-- 所有审批窗口的倒计时 = 工具总超时的剩余时间，超时自动关闭并返回"用户未批准"。
+- 超时处理：**审批窗口超时**才立即关闭窗口、中断执行并返回明确错误；**命令与脚本本身超时不再终止进程**，
+  而是转后台继续运行（见下一条）；
+- **命令与脚本超时的统一行为**：等待上限先截断为 `min(设定值, 工具总超时剩余时间 − 8 秒)`——
+  - `dlqq_run_command` / `dlqq_run_powershell` / `dlqq_run_pwsh` 的 `timeout`；
+  - 脚本类工具的等待上限：构建/烧录类 270 秒、其余 40 秒；
+  
+  不截断的话，外层工具总超时会先中断调用、转后台来不及执行，进程就成了没人管理的孤儿。
+  到点后登记到后台程序表并立即返回「已转为后台继续运行」，附后台 ID、PID 与日志文件路径；
+  进程继续运行，后续输出写入该日志，退出后状态更新为 `completed` / `failed`，
+  用 `dlqq_get_command_list` / `_log` / `_kill` 查看与管理；
+- 审批窗口倒计时 = `min(工具总超时剩余时间 − 5 秒, 300 秒)`，不再是固定 50 秒；
+  到点自动关闭并返回"用户未批准"。设置了 `tool_timeout_seconds` 的长任务因此能在同一量级内完成确认。
 
 ## 运行时目录（全局 .dlqq）
 

@@ -141,7 +141,7 @@ java -jar dlqq_mcp_server.jar --transport http --port 49129 --path /mcp
 
 ### 版本
 
-- 版本号由 `pom.xml` 的 `<revision>`（当前 `v0.1.0-alpha.2`）控制，不再区分 debug / release，也没有 `config.properties`。
+- 版本号由 `pom.xml` 的 `<revision>`（当前 `v0.1.0-alpha.3`）控制，不再区分 debug / release，也没有 `config.properties`。
 - 构建时 Maven 会把版本与构建时间写入 JAR 清单。
 
 ### 脚本
@@ -238,7 +238,14 @@ src/main/resources/
 `dlqq_build_erase_download`、`dlqq_rebuild_erase_download`）默认总超时放宽到 300 秒**；
 **运行/调试类脚本工具（`dlqq_run_project`、`dlqq_debug_project`、`dlqq_build_run_project`、`dlqq_build_debug_project`、
 `dlqq_rebuild_run_project`、`dlqq_rebuild_debug_project`）默认以 `no_wait=true` 后台方式执行**，立即返回、不设总超时
-（显式传 `no_wait=false` 可强制前台执行）；超时立即关闭审批窗口并终止执行。
+（显式传 `no_wait=false` 可强制前台执行）。
+**脚本与命令超时都不再终止进程**：`dlqq_run_command` / `dlqq_run_powershell` / `dlqq_run_pwsh` 的 `timeout`，
+以及脚本类工具的等待上限（构建/烧录类 270 秒、其余 40 秒），都会先被截断为
+`min(设定值, 工具总超时剩余时间 − 8 秒)`——不截断的话外层总超时会先中断调用、转后台来不及执行，
+进程就变成没人管理的孤儿。到点后结果直接返回「已转为后台继续运行」，附后台 ID、PID 与日志文件；
+进程继续运行，退出后状态更新为 `completed` / `failed`，用 `dlqq_get_command_*` 系列查看与终止。
+只有审批窗口超时才关闭窗口并终止执行；**审批窗口倒计时 = `min(工具总超时剩余 − 5 秒, 300 秒)`**，
+不再固定 50 秒，长超时任务不必挤在 50 秒内点确认。
 `no_wait` **只对后台运行类放行**：上述 6 个运行/调试类脚本工具（schema 为空）由服务端直接允许，
 `dlqq_run_command` / `dlqq_run_powershell` / `dlqq_run_pwsh` 在自己的 schema 里声明了 `no_wait`；
 其余工具一律不接受 `no_wait`，传入会按未知参数报 `INVALID_ARGUMENT`（`tool_timeout_seconds` 则对所有工具通用）。

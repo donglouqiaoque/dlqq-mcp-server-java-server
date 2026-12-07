@@ -140,7 +140,7 @@ Full examples are in the "8) Connect over HTTP (Streamable HTTP)" section of [RE
 
 ### Version
 
-- The version comes from `pom.xml` `<revision>` (currently `v0.1.0-alpha.2`); there is no debug/release split and no `config.properties`.
+- The version comes from `pom.xml` `<revision>` (currently `v0.1.0-alpha.3`); there is no debug/release split and no `config.properties`.
 - Maven writes the version and build time into the JAR manifest.
 
 ### Scripts
@@ -246,7 +246,16 @@ immediately. The tool total timeout = approval + execution, default 50 s, overri
 **run/debug script tools (`dlqq_run_project`, `dlqq_debug_project`, `dlqq_build_run_project`,
 `dlqq_build_debug_project`, `dlqq_rebuild_run_project`, `dlqq_rebuild_debug_project`) default to
 `no_wait=true` background execution** (they return immediately with no total timeout; pass an explicit
-`no_wait=false` to force foreground). On timeout the approval window closes and execution is aborted.
+`no_wait=false` to force foreground).
+**Neither command nor script timeouts terminate the process any more**: the `timeout` of `dlqq_run_command` /
+`dlqq_run_powershell` / `dlqq_run_pwsh`, and a script tool's wait limit (270 s for build/flash tools, 40 s
+otherwise), are first clamped to `min(configured value, tool total timeout remaining - 8 s)`. Without that
+clamp the outer total timeout interrupts the call before the hand-off runs and leaves an unmanaged orphan.
+When the limit is reached the tool returns "handed to the background" with the background ID, PID and log
+file. The process keeps running; once it exits the record becomes `completed` / `failed`, and
+`dlqq_get_command_*` inspects or kills it. Only an approval-window timeout still closes the window and aborts
+execution; **the approval countdown is `min(tool total timeout remaining - 5 s, 300 s)`** instead of a fixed
+50 s, so long tasks do not have to be confirmed within 50 seconds.
 `no_wait` is accepted **only by background-style tools**: the six run/debug script tools above have an empty
 schema, so the server allows it for them directly; `dlqq_run_command` / `dlqq_run_powershell` / `dlqq_run_pwsh`
 declare `no_wait` in their own schemas. Every other tool rejects `no_wait` as an unknown argument

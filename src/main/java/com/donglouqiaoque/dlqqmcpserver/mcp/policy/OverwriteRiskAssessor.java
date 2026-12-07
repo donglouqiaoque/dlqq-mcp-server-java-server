@@ -181,10 +181,14 @@ final class OverwriteRiskAssessor {
     }
 
     private static String stripBom(String text) {
-        if (!text.isEmpty() && text.charAt(0) == '\uFEFF') {
-            return text.substring(1);
+        if (text.isEmpty()) {
+            return text;
         }
-        return text;
+        int start = 0;
+        while (start < text.length() && text.charAt(start) == '\uFEFF') {
+            start++;
+        }
+        return start == 0 ? text : text.substring(start);
     }
 
     /** 粗略统计行数（用于在 split 前快速判断是否超过行数上限）。 */

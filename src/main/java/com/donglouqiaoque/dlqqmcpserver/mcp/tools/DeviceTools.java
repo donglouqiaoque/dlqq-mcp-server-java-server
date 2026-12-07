@@ -557,8 +557,15 @@ public final class DeviceTools {
     }
 
     private static int intValue(Object value, int defaultValue) {
+        if (value == null) {
+            return defaultValue;
+        }
+        // JSON 数字经 Gson 解析后是 Double，直接 Integer.parseInt("3.0") 会失败
+        if (value instanceof Number number) {
+            return number.intValue();
+        }
         try {
-            return Integer.parseInt(String.valueOf(value).trim());
+            return (int) Double.parseDouble(String.valueOf(value).trim());
         } catch (NumberFormatException e) {
             return defaultValue;
         }

@@ -95,7 +95,9 @@ final class BackgroundPrograms {
         entry.workingDir = workingDir;
         entry.startTime = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(new Date());
         entry.process = process;
-        entry.logFile = new File(baseDir(), entry.id + ".log");
+        // 日志名带上本次启动时间：ID 每次启动都从 <shell>-1 重新计数，
+        // 只用 ID 会让新会话写到旧文件里，历史输出越积越多。
+        entry.logFile = new File(baseDir(), entry.id + "_" + SESSION_STAMP + ".log");
         ENTRIES.add(entry);
         persist();
         return entry;
