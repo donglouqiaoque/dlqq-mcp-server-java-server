@@ -648,9 +648,7 @@ public final class ToolPolicy {
         if ("approval".equals(level)) {
             return inside ? Result.allow() : Result.approve("需要用户批准后修改工作区外内容");
         }
-        if ("highrisk".equals(level)) {
-            return Result.allow();
-        }
+        // highrisk：风险级资源工具直接执行，只有高危才弹审批（与操作侧语义一致）
         return Result.allow();
     }
 
@@ -674,25 +672,26 @@ public final class ToolPolicy {
         if (risk == Risk.HIGH) {
             return Result.approve("高危外设操作需要用户批准后执行");
         }
-        if ("approval".equals(level) || "highrisk".equals(level)) {
+        if ("approval".equals(level)) {
             return Result.approve("外设操作需要用户批准后执行");
         }
+        // highrisk：风险级外设工具直接执行，只有高危才弹审批（与资源侧语义一致）
         return Result.allow();
     }
 
-    /** 资源权限等级：默认“工作区外需要审批”（approval）。 */
+    /** 资源权限等级：未配置时回落到新工作区默认值（只读）。 */
     private static String resourceLevel() {
         String level = level(RESOURCE_LEVEL_KEY, null);
-        return level == null ? "approval" : level;
+        return level == null ? Workspace.DEFAULT_PERMISSION : level;
     }
 
-    /** 操作权限等级（新键优先，历史 peripheral 键兼容）。 */
+    /** 操作权限等级（新键优先，历史 peripheral 键兼容）：未配置时回落到只读。 */
     private static String operationLevel() {
         String level = level(OPERATION_LEVEL_KEY, null);
         if (level == null) {
             level = level(LEGACY_OPERATION_LEVEL_KEY, null);
         }
-        return level == null ? "approval" : level;
+        return level == null ? Workspace.DEFAULT_OPERATION_PERMISSION : level;
     }
 
     /** 判断参数中的路径是否位于当前工作区内（无路径参数时按工作区内处理）。 */

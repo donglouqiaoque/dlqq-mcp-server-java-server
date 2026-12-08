@@ -141,7 +141,7 @@ java -jar dlqq_mcp_server.jar --transport http --port 49129 --path /mcp
 
 ### 版本
 
-- 版本号由 `pom.xml` 的 `<revision>`（当前 `v0.1.0-alpha.4`）控制，不再区分 debug / release，也没有 `config.properties`。
+- 版本号由 `pom.xml` 的 `<revision>`（当前 `v0.1.0-alpha.5`）控制，不再区分 debug / release，也没有 `config.properties`。
 - 构建时 Maven 会把版本与构建时间写入 JAR 清单。
 
 ### 脚本
@@ -228,10 +228,11 @@ src/main/resources/
 会话首次收到请求时，可用 `_meta` 中的会话工作区（默认键 `dsh/workspace`，值为绝对目录）初始化
 该会话的工作区；路径非法/不存在/位于 `.dlqq` 下时静默回退到默认工作区。
 
-权限与超时：`permission.resource.level`（资源权限，默认 **chat 对话模式**：仅允许联网搜索工具
-`dlqq_deepseek_web_search` / `dlqq_deepseek_web_fetch`，其余工具一律禁止——包括读取文件、搜索、
-列目录等无危工具）与 `permission.operation.level`（操作权限，默认 **chat**）两套配置。
-新工作区首次使用即写入 chat，需先用权限工具提权；同一工作区多会话共用一份 settings。
+权限与超时：`permission.resource.level`（资源权限，默认 **readonly 只读模式**：允许读取与列举，
+禁止任何修改、执行与删除）与 `permission.operation.level`（操作权限，默认 **readonly**）两套配置。
+更严格的 `chat` 等级仅允许联网搜索工具 `dlqq_deepseek_web_search` / `dlqq_deepseek_web_fetch`，
+其余工具一律禁止——包括读取文件、搜索、列目录等无危工具。
+新工作区首次使用即写入 readonly，需要修改时再用权限工具提权；同一工作区多会话共用一份 settings。
 权限只能通过 `dlqq_workspace_permission_set` 修改（降权直行、提权弹带倒计时审批；`dlqq_set_mcp_properties` / `dlqq_reset_mcp_properties` 对 `permission.*`、`script.*`、`tool.policy.*`、`mcp.tools.*` 等保护属性直接拒绝且不进入审批）。
 工作区切换始终需要审批，设置失败保持当前工作区；同工作区直接返回。工具总超时=审批+运行，默认 50 秒，
 可由 `_meta["dlqq/toolTimeoutSeconds"]` 或参数 `tool_timeout_seconds` 指定；**构建/烧录类脚本工具
@@ -347,7 +348,7 @@ bleak 为 MIT 协议随包分发，不再提供安装/更新 BLE 依赖或重建
 
 **动态工具管理**：`dlqq_mcp_refresh_tools` 保持完全访问，仅推送 `notifications/tools/list_changed`；`dlqq_mcp_set_tool_state`（设置工具资源风险/外设风险/隐藏状态，含自身）**源码屏蔽但逻辑已完整实现**，`dlqq_mcp_reset_tools`、`dlqq_mcp_run_tools` 亦源码屏蔽。`mcp.tools.excluded` 配置仍存在，但当前没有已注册工具可修改它；HTTP 模式下刷新需要客户端已打开 SSE 长连接。
 
-**工作区**：`dlqq_workspace_set` / `dlqq_workspace_get` / `dlqq_workspace_reset` / `dlqq_workspace_permission_set` / `dlqq_get_cwd_path`；启动参数 `--workspace <dir>`。默认工作区 = 进程 CWD，CWD 不可用或需要回退时使用 `<jar 同级>/default_workspace`（CWD 不承担回退职责）。**工作区路径不持久化**。权限分两套配置：`permission.resource.level`（资源权限，新工作区默认 chat）与 `permission.operation.level`（操作权限，默认 chat）；其它配置（`script.*`、`response.max.size`、`mcp.tools.excluded` 等）持久化在 `<jar 同级>/.dlqq/settings/<工作区hash>/settings.properties`，切换工作区自动重载。所有工具的相对路径、脚本执行目录、AI 规则基准都基于工作区解析；缓存、数据、设置的最小单位都是工作区（不再区分会话），缓存位于 `<jar 同级>/.dlqq/cache/<工作区hash>/`，AI 只能读写该工作区缓存目录内的内容。
+**工作区**：`dlqq_workspace_set` / `dlqq_workspace_get` / `dlqq_workspace_reset` / `dlqq_workspace_permission_set` / `dlqq_get_cwd_path`；启动参数 `--workspace <dir>`。默认工作区 = 进程 CWD，CWD 不可用或需要回退时使用 `<jar 同级>/default_workspace`（CWD 不承担回退职责）。**工作区路径不持久化**。权限分两套配置：`permission.resource.level`（资源权限，新工作区默认 readonly）与 `permission.operation.level`（操作权限，默认 readonly）；其它配置（`script.*`、`response.max.size`、`mcp.tools.excluded` 等）持久化在 `<jar 同级>/.dlqq/settings/<工作区hash>/settings.properties`，切换工作区自动重载。所有工具的相对路径、脚本执行目录、AI 规则基准都基于工作区解析；缓存、数据、设置的最小单位都是工作区（不再区分会话），缓存位于 `<jar 同级>/.dlqq/cache/<工作区hash>/`，AI 只能读写该工作区缓存目录内的内容。
 
 **脚本工具规则**：`dlqq_build_project` / `dlqq_rebuild_project` / `dlqq_chip_*` / `dlqq_*erase_download` / `dlqq_run_project` / `dlqq_debug_project` 等**没有任何内置默认脚本路径**；未配置时直接报错“需要先配置工具路径”，并提示对应的 `dlqq_set_*_script`。配置写入 `<jar 同级>/.dlqq/settings/<工作区hash>/settings.properties` 的 `script.*` 项。
 设置脚本路径只能使用对应的 `dlqq_set_*_script`（**全部资源高危，需要用户审批**）；`dlqq_set_mcp_properties` / `dlqq_reset_mcp_properties` 对 `script.*`、`permission.*`、`tool.policy.*`、`mcp.tools.*` 等保护属性**直接拒绝，不进入审批**。执行已配置的脚本（`dlqq_build_project` / `dlqq_rebuild_project` / `dlqq_chip_*` / `dlqq_*erase_download` / `dlqq_run_project` / `dlqq_debug_project` 等）**属于资源风险操作**，工作区内可直接执行，无需每次审批。

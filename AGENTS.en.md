@@ -140,7 +140,7 @@ Full examples are in the "8) Connect over HTTP (Streamable HTTP)" section of [RE
 
 ### Version
 
-- The version comes from `pom.xml` `<revision>` (currently `v0.1.0-alpha.4`); there is no debug/release split and no `config.properties`.
+- The version comes from `pom.xml` `<revision>` (currently `v0.1.0-alpha.5`); there is no debug/release split and no `config.properties`.
 - Maven writes the version and build time into the JAR manifest.
 
 ### Scripts
@@ -231,11 +231,12 @@ On a session's first request the server may initialize that session's workspace 
 `_meta`'s session workspace (default key `dsh/workspace`, an absolute directory); an invalid,
 missing or `.dlqq`-nested path silently falls back to the default workspace.
 
-Permissions and timeouts: `permission.resource.level` (resource, default **chat, conversation
-mode** — only the web tools `dlqq_deepseek_web_search` / `dlqq_deepseek_web_fetch` are allowed;
-every other tool is rejected, including reading files, searching and listing directories)
-and `permission.operation.level` (operation, default **chat**). A new workspace starts as chat
-and must be escalated through the permission tool first; all sessions on the same workspace share one
+Permissions and timeouts: `permission.resource.level` (resource, default **readonly**: reading and
+listing are allowed, any modification, execution and deletion are denied) and
+`permission.operation.level` (operation, default **readonly**). The stricter `chat` level allows
+only the web tools `dlqq_deepseek_web_search` / `dlqq_deepseek_web_fetch`; every other tool is
+rejected, including reading files, searching and listing directories. A new workspace starts as readonly
+and can be escalated through the permission tool when modification is needed; all sessions on the same workspace share one
 settings file. Permissions can only be changed via `dlqq_workspace_permission_set` (downgrade executes
 directly, escalation shows a countdown approval; `dlqq_set_mcp_properties` / `dlqq_reset_mcp_properties`
 reject protected keys (`permission.*`, `script.*`, `tool.policy.*`, `mcp.tools.*`) before approval).
@@ -387,7 +388,7 @@ use the new names (`dlqq_kill_command`, ...).
 
 **Dynamic tool management**: `dlqq_mcp_refresh_tools` stays fully accessible and only pushes `notifications/tools/list_changed`; `dlqq_mcp_set_tool_state` (sets a tool's resource/peripheral risk and visibility, itself included) is **source-masked but fully implemented**, and `dlqq_mcp_reset_tools` / `dlqq_mcp_run_tools` are source-masked as well. `mcp.tools.excluded` is still read by the server, but no registered tool can modify it right now; in HTTP mode a refresh needs an open SSE connection.
 
-**Workspace**: `dlqq_workspace_set` / `dlqq_workspace_get` / `dlqq_workspace_reset` / `dlqq_workspace_permission_set` / `dlqq_get_cwd_path`, plus the `--workspace <dir>` startup argument. The default workspace is the process CWD; when the CWD is unusable or a fallback is needed the server uses `<jar dir>/default_workspace` (the CWD is never a fallback target). **The workspace path is not persisted**. Permissions use two settings: `permission.resource.level` (resource, default chat for a new workspace) and `permission.operation.level` (operation, default chat). All other settings (`script.*`, `response.max.size`, `mcp.tools.excluded`, ...) are persisted in `<jar dir>/.dlqq/settings/<workspace hash>/settings.properties`, and switching the workspace reloads them. Relative paths, script working directories and AI rule bases are resolved against the workspace; cache, data and settings are all workspace-scoped (no per-session split) — cache lives at `<jar dir>/.dlqq/cache/<workspace hash>/` and AI may only read/write content inside that workspace cache directory.
+**Workspace**: `dlqq_workspace_set` / `dlqq_workspace_get` / `dlqq_workspace_reset` / `dlqq_workspace_permission_set` / `dlqq_get_cwd_path`, plus the `--workspace <dir>` startup argument. The default workspace is the process CWD; when the CWD is unusable or a fallback is needed the server uses `<jar dir>/default_workspace` (the CWD is never a fallback target). **The workspace path is not persisted**. Permissions use two settings: `permission.resource.level` (resource, default readonly for a new workspace) and `permission.operation.level` (operation, default readonly). All other settings (`script.*`, `response.max.size`, `mcp.tools.excluded`, ...) are persisted in `<jar dir>/.dlqq/settings/<workspace hash>/settings.properties`, and switching the workspace reloads them. Relative paths, script working directories and AI rule bases are resolved against the workspace; cache, data and settings are all workspace-scoped (no per-session split) — cache lives at `<jar dir>/.dlqq/cache/<workspace hash>/` and AI may only read/write content inside that workspace cache directory.
 
 **Script tool rules**: `dlqq_build_project` / `dlqq_rebuild_project` / `dlqq_chip_*` / `dlqq_*erase_download` / `dlqq_run_project` / `dlqq_debug_project` and friends have **no built-in default script paths**. When unconfigured they fail with "configure the tool path first" and point at the matching `dlqq_set_*_script`. Settings are written under `script.*` in `<jar dir>/.dlqq/settings/<workspace hash>/settings.properties`.
 A script path can only be set through the matching `dlqq_set_*_script` (**all resource HIGH, need user approval**); `dlqq_set_mcp_properties` / `dlqq_reset_mcp_properties` **reject protected keys before approval** (`script.*`, `permission.*`, `tool.policy.*`, `mcp.tools.*`). Running a configured script (`dlqq_build_project` / `dlqq_rebuild_project` / `dlqq_chip_*` / `dlqq_*erase_download` / `dlqq_run_project` / `dlqq_debug_project`, ...) is a **resource RISK operation and runs directly inside the workspace, without per-call approval**.

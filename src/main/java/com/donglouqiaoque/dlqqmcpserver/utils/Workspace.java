@@ -43,10 +43,10 @@ public final class Workspace {
     /** 完全权限：允许修改任意位置的文件 */
     public static final String PERMISSION_FULL = "full";
 
-    /** 新工作区的默认资源权限（对话模式）。 */
-    public static final String DEFAULT_PERMISSION = PERMISSION_CHAT;
-    /** 新工作区的默认操作权限（对话模式）。 */
-    public static final String DEFAULT_OPERATION_PERMISSION = PERMISSION_CHAT;
+    /** 新工作区的默认资源权限（只读模式：允许读取，禁止任何修改）。 */
+    public static final String DEFAULT_PERMISSION = PERMISSION_READONLY;
+    /** 新工作区的默认操作权限（只读模式：禁止操作外设）。 */
+    public static final String DEFAULT_OPERATION_PERMISSION = PERMISSION_READONLY;
 
     /** 资源权限配置键 */
     public static final String PERMISSION_KEY = "permission.resource.level";

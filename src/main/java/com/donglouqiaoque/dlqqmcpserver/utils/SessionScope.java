@@ -557,7 +557,7 @@ public final class SessionScope {
         return session;
     }
 
-    /** 读取工作区资源权限；配置不存在时创建默认 settings（chat）并按默认值返回。 */
+    /** 读取工作区资源权限；配置不存在时创建默认 settings（只读）并按默认值返回。 */
     private static String loadPermission(Path root) {
         if (root == null) {
             return Workspace.DEFAULT_PERMISSION;

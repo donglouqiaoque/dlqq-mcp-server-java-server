@@ -401,8 +401,8 @@ The workspace is the **base directory for all relative paths** used by tools. De
 
 | Mode | Meaning | Behavior |
 |------|---------|----------|
-| `readonly` | Read-only | Every file modification is rejected (create/write/append/delete/move/rename/batch replace/BOM/image output/ZIP output, …) |
-| `workspace` | Workspace-only (default) | Only files inside the workspace may be modified; outside paths are rejected |
+| `readonly` | Read-only (default) | Every file modification is rejected (create/write/append/delete/move/rename/batch replace/BOM/image output/ZIP output, …); reading is unrestricted |
+| `workspace` | Workspace-only | Only files inside the workspace may be modified; outside paths are rejected |
 | `approval` | Outside-workspace approval | Inside the workspace: direct writes; outside: a confirmation dialog asks the user first (previous behavior) |
 | `full` | Full permission | Any location may be modified; no outside-workspace confirmation dialog |
 
@@ -431,15 +431,16 @@ The workspace affects relative paths in file/directory/search/binary/ZIP/Office/
 | `permission.operation.level` | **Operation permission**: mouse, keyboard, screen, serial, BLE, WiFi, USB |
 | `tool.policy.<tool>` | Per-tool override when the level is `custom` (allow / approve / deny) |
 
-Resource permission defaults to `chat` (conversation mode: **only the web tools**
-`dlqq_deepseek_web_search` / `dlqq_deepseek_web_fetch` are allowed; every other tool is rejected,
-including reading files, searching and listing directories).
+Resource permission defaults to `readonly` (read-only mode: reading and listing are allowed, any
+modification, execution and deletion are denied).
 Levels: `chat` < `readonly` < `workspace` < `approval` < `highrisk` < `full` < `custom`.
+`chat` is the stricter level: only the web tools `dlqq_deepseek_web_search` / `dlqq_deepseek_web_fetch`
+are allowed, and every other tool is rejected, including reading files, searching and listing directories.
 
-Operation permission defaults to `chat` (conversation mode: no peripheral operations).
+Operation permission defaults to `readonly` (read-only mode: no peripheral operations).
 Levels: `chat` < `readonly` < `approval` < `highrisk` < `full` < `custom`.
 
-- A new workspace (including process CWD and `default_workspace`) starts as `chat`; escalate with the permission tool first;
+- A new workspace (including process CWD and `default_workspace`) starts as `readonly`; reading works out of the box, escalate with the permission tool when modification is needed;
 - All sessions pointing at the same workspace share one settings file; switching workspace switches settings and permissions;
 - AI can never read or write anything under `.dlqq` at any permission level, except the content inside the current
   workspace cache directory (`.dlqq/cache/<workspace hash>/`, workspace-level only, no per-session split);
@@ -1163,9 +1164,9 @@ BOCU-1 are obsolete or outside the Unicode standard.
 | AI permission level | Safe tools | Risky tools | High-risk tools |
 |---|---|---|---|
 | Chat only | Web tools only, everything else denied | Denied | Denied |
-| Read-only | Allowed | Denied | Denied |
+| Read-only (default) | Allowed | Denied | Denied |
 | Modify inside workspace | Allowed | Allowed inside workspace, denied outside | Denied |
-| Approve outside workspace (default) | Allowed | Allowed inside, approval outside | Approval required inside and outside |
+| Approve outside workspace | Allowed | Allowed inside, approval outside | Approval required inside and outside |
 | Approve high-risk tools | Allowed | Allowed | Approval required inside and outside |
 | Full access | Allowed | Allowed | Allowed |
 | Custom | Per config file | Per config file | Per config file |
@@ -1175,8 +1176,8 @@ BOCU-1 are obsolete or outside the Unicode standard.
 | AI permission level | Safe tools | Risky tools | High-risk tools |
 |---|---|---|---|
 | Chat only | Denied | Denied | Denied |
-| Read-only | Allowed | Denied | Denied |
-| Approval required (default) | Allowed | Approval required | Approval required |
+| Read-only (default) | Allowed | Denied | Denied |
+| Approval required | Allowed | Approval required | Approval required |
 | Approve high-risk tools | Allowed | Allowed | Approval required |
 | Full access | Allowed | Allowed | Allowed |
 | Custom | Per config file | Per config file | Per config file |
