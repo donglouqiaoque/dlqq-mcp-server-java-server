@@ -119,6 +119,17 @@ public final class ToolPolicy {
             "dlqq_rebuild_run_project",
             "dlqq_rebuild_debug_project");
 
+    /**
+     * 对话模式（资源权限 chat）下唯一允许调用的工具：联网搜索与网页抓取。
+     *
+     * <p>其余工具——包括搜索、读取文件等资源风险为「无危」的工具——一律拒绝。
+     * 那些工具的资源风险是 SAFE，会在权限判断处被短路放行，因此 {@link #decide}
+     * 必须在本集合之外、任何风险判断之前完成拦截。</p>
+     */
+    private static final Set<String> CHAT_MODE_ALLOWED_TOOLS = Set.of(
+            "dlqq_deepseek_web_search",
+            "dlqq_deepseek_web_fetch");
+
     /** 构建/烧录类工具的默认总超时（秒）。 */
     public static final int BUILD_TOOL_TIMEOUT_SECONDS = 300;
 
@@ -163,6 +174,18 @@ public final class ToolPolicy {
                 || "dlqq_workspace_reset".equals(toolName)) {
             return Result.allow();
         }
+
+        // 对话模式：只放行联网工具，其余一律拒绝。
+        // 必须放在下面的 SAFE 短路之前——读取、搜索等无危工具的资源风险是 SAFE，
+        // 会在权限判断处被直接放行，拦截若不前置就形同虚设。
+        if ("chat".equals(resourceLevel())) {
+            if (CHAT_MODE_ALLOWED_TOOLS.contains(toolName)) {
+                return Result.allow();
+            }
+            return Result.deny("当前为对话模式：仅允许联网搜索工具"
+                    + "（dlqq_deepseek_web_search / dlqq_deepseek_web_fetch），其它工具一律禁止调用");
+        }
+
         String custom = setting(CUSTOM_PREFIX + toolName);
         if (custom != null) {
             String value = custom.trim().toLowerCase();

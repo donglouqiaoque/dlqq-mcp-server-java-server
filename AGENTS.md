@@ -141,7 +141,7 @@ java -jar dlqq_mcp_server.jar --transport http --port 49129 --path /mcp
 
 ### 版本
 
-- 版本号由 `pom.xml` 的 `<revision>`（当前 `v0.1.0-alpha.3`）控制，不再区分 debug / release，也没有 `config.properties`。
+- 版本号由 `pom.xml` 的 `<revision>`（当前 `v0.1.0-alpha.4`）控制，不再区分 debug / release，也没有 `config.properties`。
 - 构建时 Maven 会把版本与构建时间写入 JAR 清单。
 
 ### 脚本
@@ -228,8 +228,9 @@ src/main/resources/
 会话首次收到请求时，可用 `_meta` 中的会话工作区（默认键 `dsh/workspace`，值为绝对目录）初始化
 该会话的工作区；路径非法/不存在/位于 `.dlqq` 下时静默回退到默认工作区。
 
-权限与超时：`permission.resource.level`（资源权限，默认 **chat 对话模式**）与
-`permission.operation.level`（操作权限，默认 **chat**）两套配置。
+权限与超时：`permission.resource.level`（资源权限，默认 **chat 对话模式**：仅允许联网搜索工具
+`dlqq_deepseek_web_search` / `dlqq_deepseek_web_fetch`，其余工具一律禁止——包括读取文件、搜索、
+列目录等无危工具）与 `permission.operation.level`（操作权限，默认 **chat**）两套配置。
 新工作区首次使用即写入 chat，需先用权限工具提权；同一工作区多会话共用一份 settings。
 权限只能通过 `dlqq_workspace_permission_set` 修改（降权直行、提权弹带倒计时审批；`dlqq_set_mcp_properties` / `dlqq_reset_mcp_properties` 对 `permission.*`、`script.*`、`tool.policy.*`、`mcp.tools.*` 等保护属性直接拒绝且不进入审批）。
 工作区切换始终需要审批，设置失败保持当前工作区；同工作区直接返回。工具总超时=审批+运行，默认 50 秒，

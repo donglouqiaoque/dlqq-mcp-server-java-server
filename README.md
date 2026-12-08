@@ -2952,7 +2952,8 @@ UTF-1 / UTF-EBCDIC / SCSU / BOCU-1 已废弃或不属于 Unicode 标准编码，
 | `permission.operation.level` | **操作权限**：鼠标、键盘、屏幕、串口、BLE、WiFi、USB 等外设操作 |
 | `tool.policy.<工具名>` | 自定义权限时的逐工具覆盖（allow / approve / deny） |
 
-**资源权限**默认 `chat`（对话模式：禁止任何资源操作），可选值：
+**资源权限**默认 `chat`（对话模式：**仅允许联网搜索工具** `dlqq_deepseek_web_search` /
+`dlqq_deepseek_web_fetch`，其余工具一律禁止调用——包括读取文件、搜索、列目录等无危工具），可选值：
 `chat` < `readonly` < `workspace` < `approval` < `highrisk` < `full` < `custom`。
 
 **操作权限**默认 `chat`（对话模式：禁止任何外设操作），可选值：
@@ -3202,7 +3203,7 @@ DSH 官方 `@deepseek-ai/dsh-mcp-client` 不发送 `_meta`，所有对话共享�
 
 | AI 权限等级 | 无危工具 | 风险工具 | 高危工具 |
 |---|---|---|---|
-| 对话模式 | 禁止执行 | 禁止执行 | 禁止执行 |
+| 对话模式 | 仅联网搜索工具可用，其余禁止执行 | 禁止执行 | 禁止执行 |
 | 只读模式 | 允许执行 | 禁止执行 | 禁止执行 |
 | 工作区内修改 | 允许执行 | 工作区内允许，工作区外禁止 | 禁止执行 |
 | 工作区外需要批准（默认） | 允许执行 | 工作区内允许，工作区外需要批准 | 工作区内外均需要批准 |

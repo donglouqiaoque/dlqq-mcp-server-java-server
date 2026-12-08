@@ -431,7 +431,9 @@ The workspace affects relative paths in file/directory/search/binary/ZIP/Office/
 | `permission.operation.level` | **Operation permission**: mouse, keyboard, screen, serial, BLE, WiFi, USB |
 | `tool.policy.<tool>` | Per-tool override when the level is `custom` (allow / approve / deny) |
 
-Resource permission defaults to `chat` (conversation mode: no resource operations).
+Resource permission defaults to `chat` (conversation mode: **only the web tools**
+`dlqq_deepseek_web_search` / `dlqq_deepseek_web_fetch` are allowed; every other tool is rejected,
+including reading files, searching and listing directories).
 Levels: `chat` < `readonly` < `workspace` < `approval` < `highrisk` < `full` < `custom`.
 
 Operation permission defaults to `chat` (conversation mode: no peripheral operations).
@@ -1160,7 +1162,7 @@ BOCU-1 are obsolete or outside the Unicode standard.
 
 | AI permission level | Safe tools | Risky tools | High-risk tools |
 |---|---|---|---|
-| Chat only | Denied | Denied | Denied |
+| Chat only | Web tools only, everything else denied | Denied | Denied |
 | Read-only | Allowed | Denied | Denied |
 | Modify inside workspace | Allowed | Allowed inside workspace, denied outside | Denied |
 | Approve outside workspace (default) | Allowed | Allowed inside, approval outside | Approval required inside and outside |

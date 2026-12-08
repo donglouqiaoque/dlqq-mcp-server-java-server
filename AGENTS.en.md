@@ -140,7 +140,7 @@ Full examples are in the "8) Connect over HTTP (Streamable HTTP)" section of [RE
 
 ### Version
 
-- The version comes from `pom.xml` `<revision>` (currently `v0.1.0-alpha.3`); there is no debug/release split and no `config.properties`.
+- The version comes from `pom.xml` `<revision>` (currently `v0.1.0-alpha.4`); there is no debug/release split and no `config.properties`.
 - Maven writes the version and build time into the JAR manifest.
 
 ### Scripts
@@ -232,7 +232,9 @@ On a session's first request the server may initialize that session's workspace 
 missing or `.dlqq`-nested path silently falls back to the default workspace.
 
 Permissions and timeouts: `permission.resource.level` (resource, default **chat, conversation
-mode**) and `permission.operation.level` (operation, default **chat**). A new workspace starts as chat
+mode** — only the web tools `dlqq_deepseek_web_search` / `dlqq_deepseek_web_fetch` are allowed;
+every other tool is rejected, including reading files, searching and listing directories)
+and `permission.operation.level` (operation, default **chat**). A new workspace starts as chat
 and must be escalated through the permission tool first; all sessions on the same workspace share one
 settings file. Permissions can only be changed via `dlqq_workspace_permission_set` (downgrade executes
 directly, escalation shows a countdown approval; `dlqq_set_mcp_properties` / `dlqq_reset_mcp_properties`
