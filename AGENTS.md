@@ -141,7 +141,7 @@ java -jar dlqq_mcp_server.jar --transport http --port 49129 --path /mcp
 
 ### 版本
 
-- 版本号由 `pom.xml` 的 `<revision>`（当前 `v0.1.0-alpha.5`）控制，不再区分 debug / release，也没有 `config.properties`。
+- 版本号由 `pom.xml` 的 `<revision>`（当前 `v0.1.0-alpha.6`）控制，不再区分 debug / release，也没有 `config.properties`。
 - 构建时 Maven 会把版本与构建时间写入 JAR 清单。
 
 ### 脚本
@@ -230,8 +230,8 @@ src/main/resources/
 
 权限与超时：`permission.resource.level`（资源权限，默认 **readonly 只读模式**：允许读取与列举，
 禁止任何修改、执行与删除）与 `permission.operation.level`（操作权限，默认 **readonly**）两套配置。
-更严格的 `chat` 等级仅允许联网搜索工具 `dlqq_deepseek_web_search` / `dlqq_deepseek_web_fetch`，
-其余工具一律禁止——包括读取文件、搜索、列目录等无危工具。
+更严格的 `chat` 等级仅允许联网工具 `dlqq_deepseek_web_search` / `dlqq_deepseek_web_fetch`
+与时间查询 `dlqq_get_current_time`，其余工具一律禁止——包括读取文件、搜索、列目录等无危工具。
 新工作区首次使用即写入 readonly，需要修改时再用权限工具提权；同一工作区多会话共用一份 settings。
 权限只能通过 `dlqq_workspace_permission_set` 修改（降权直行、提权弹带倒计时审批；`dlqq_set_mcp_properties` / `dlqq_reset_mcp_properties` 对 `permission.*`、`script.*`、`tool.policy.*`、`mcp.tools.*` 等保护属性直接拒绝且不进入审批）。
 工作区切换始终需要审批，设置失败保持当前工作区；同工作区直接返回。工具总超时=审批+运行，默认 50 秒，
@@ -251,9 +251,11 @@ src/main/resources/
 `no_wait` **只对后台运行类放行**：上述 6 个运行/调试类脚本工具（schema 为空）由服务端直接允许，
 `dlqq_run_command` / `dlqq_run_powershell` / `dlqq_run_pwsh` 在自己的 schema 里声明了 `no_wait`；
 其余工具一律不接受 `no_wait`，传入会按未知参数报 `INVALID_ARGUMENT`（`tool_timeout_seconds` 则对所有工具通用）。
-`dlqq_overwrite_file` 例外：文件不存在时审批前直接报错（提示改用 `dlqq_create_file`）；目标不超过
-1 MiB / 20000 行且新旧内容行级相似度 ≥ 90%（改动行数 ≤ `max(3, 旧行数×10%)`）时降级为风险工具，
-否则保持高危；文件过大、无法读取/解码或 diff 失败时一律保持高危。
+`dlqq_overwrite_file` 例外：内置风险等级为高危。**仅当该工具当前等级是高危时**才做覆盖幅度评估——
+文件不存在时审批前直接报错（提示改用 `dlqq_create_file`）；目标不超过 1 MiB / 20000 行且新旧内容
+行级相似度 ≥ 90%（改动行数 ≤ `max(3, 旧行数×10%)`）时自动降级为风险工具，否则保持高危；
+文件过大、无法读取/解码或 diff 失败时一律保持高危。工具在工具管理页被改成「风险」或「无危」后，
+不再判断内容差异，直接按该等级处理。
 `dlqq_replace_text_in_dir` 同样在审批前预检：它沿用最近一次相同目录/搜索文本的 `dlqq_search_text_in_dir`
 搜索记录来确定可替换的文件类型；没有搜索记录或文件类型超出范围时直接返回错误结果，
 **不弹审批窗**。因此调用前必须先执行一次相同参数的 `dlqq_search_text_in_dir`。

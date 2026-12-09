@@ -126,8 +126,8 @@ dlqq_workspace_permission_set|H|S|0
 dlqq_get_cwd_path|S|S|0
 
 # Web tools (DeepSeek Web Tools API)
-dlqq_deepseek_web_search|R|S|0
-dlqq_deepseek_web_fetch|R|S|0
+dlqq_deepseek_web_search|S|S|0
+dlqq_deepseek_web_fetch|S|S|0
 
 # Project script execution tools (run an already configured script): RISK
 dlqq_rebuild_project|R|S|0

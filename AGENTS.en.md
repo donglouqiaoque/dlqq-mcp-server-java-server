@@ -140,7 +140,7 @@ Full examples are in the "8) Connect over HTTP (Streamable HTTP)" section of [RE
 
 ### Version
 
-- The version comes from `pom.xml` `<revision>` (currently `v0.1.0-alpha.5`); there is no debug/release split and no `config.properties`.
+- The version comes from `pom.xml` `<revision>` (currently `v0.1.0-alpha.6`); there is no debug/release split and no `config.properties`.
 - Maven writes the version and build time into the JAR manifest.
 
 ### Scripts
@@ -234,8 +234,9 @@ missing or `.dlqq`-nested path silently falls back to the default workspace.
 Permissions and timeouts: `permission.resource.level` (resource, default **readonly**: reading and
 listing are allowed, any modification, execution and deletion are denied) and
 `permission.operation.level` (operation, default **readonly**). The stricter `chat` level allows
-only the web tools `dlqq_deepseek_web_search` / `dlqq_deepseek_web_fetch`; every other tool is
-rejected, including reading files, searching and listing directories. A new workspace starts as readonly
+only the web tools `dlqq_deepseek_web_search` / `dlqq_deepseek_web_fetch` and the time query
+`dlqq_get_current_time`; every other tool is rejected, including reading files, searching and
+listing directories. A new workspace starts as readonly
 and can be escalated through the permission tool when modification is needed; all sessions on the same workspace share one
 settings file. Permissions can only be changed via `dlqq_workspace_permission_set` (downgrade executes
 directly, escalation shows a countdown approval; `dlqq_set_mcp_properties` / `dlqq_reset_mcp_properties`
@@ -263,10 +264,13 @@ execution; **the approval countdown is `min(tool total timeout remaining - 5 s, 
 schema, so the server allows it for them directly; `dlqq_run_command` / `dlqq_run_powershell` / `dlqq_run_pwsh`
 declare `no_wait` in their own schemas. Every other tool rejects `no_wait` as an unknown argument
 (`INVALID_ARGUMENT`); `tool_timeout_seconds` remains universal across all tools.
-`dlqq_overwrite_file` is special: a missing target fails before approval with a `dlqq_create_file` hint;
+`dlqq_overwrite_file` is special: its built-in risk level is HIGH. The overwrite assessment only runs
+**while the tool's current level is HIGH**: a missing target fails before approval with a `dlqq_create_file` hint;
 when the target is at most 1 MiB / 20,000 lines and line-level similarity is >= 90% (changed lines
 <= `max(3, old lines x 10%)`), the tool is downgraded to risky; otherwise it stays high-risk.
-Oversized, undecodable or diff-failed cases always remain high-risk.
+Oversized, undecodable or diff-failed cases always remain high-risk. Once the tool is set to
+risky or safe on the Tool management tab, the content difference is no longer evaluated and the
+configured level applies directly.
 `dlqq_replace_text_in_dir` is pre-checked before approval as well: it reuses the file-extension scope of the most
 recent `dlqq_search_text_in_dir` call with the same directory and search text. When no search was recorded, or the
 requested file types exceed that scope, the call fails immediately with an error result and **no approval prompt is shown**.

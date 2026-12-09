@@ -946,92 +946,90 @@ public class FileTools {
     }
 
     /**
-     * 智能截断内容 - 根据目标大小动态计算显示行数
+     * 追加行级差异视图：只列改动的行（- / +），未改动的上下文行不加前缀。
      *
-     * @param reportBuilder 报告构建器
-     * @param headerInfo 头部信息（用于计算已用空间）
-     * @param footerInfo 尾部信息（用于计算已用空间）
-     * @param lines 内容行数组
-     * @param startLineNum 起始行号
-     * @param prefix 行前缀（如 "- " 表示删除，"+ " 表示新增，"  "表示普通）
-     * @return 截断后的报告
+     * <p>输出形如：</p>
+     * <pre>
+     *     3 | 未改动的上下文
+     * -   4 | 被替换的旧行
+     * +   4 | 替换后的新行
+     *     5 | 未改动的上下文
+     * </pre>
+     *
+     * @param report           输出目标
+     * @param oldLines         旧内容行
+     * @param newLines         新内容行
+     * @param contextLines     每处改动前后展示的上下文行数
+     * @param maxModifications 最多展示的改动处数，超出时追加省略提示
      */
-    private static StringBuilder appendContentWithSmartTruncation(
-            StringBuilder reportBuilder,
-            String headerInfo,
-            String footerInfo,
-            String[] lines,
-            int startLineNum,
-            String prefix) {
-
-        int targetMaxSize = getTargetMaxResponseSize();
-
-        // 计算头部和尾部已占用的空间
-        int headerLen = headerInfo != null ? headerInfo.length() : 0;
-        int footerLen = footerInfo != null ? footerInfo.length() : 0;
-        int availableSize = targetMaxSize - headerLen - footerLen - 100; // 100为缓冲
-
-        if (availableSize < 500) {
-            availableSize = 500; // 至少保留500字符
+    private static void appendDiffView(StringBuilder report, List<String> oldLines, List<String> newLines,
+                                       int contextLines, int maxModifications) {
+        Patch<String> patch;
+        try {
+            patch = DiffUtils.diff(oldLines, newLines);
+        } catch (Exception e) {
+            report.append("  （无法生成差异视图: ").append(e.getMessage()).append("）\n");
+            return;
         }
 
-        // 如果内容很少，直接显示全部
-        StringBuilder fullContent = new StringBuilder();
-        for (int i = 0; i < lines.length; i++) {
-            fullContent.append(String.format("%s%4d | %s\n", prefix, startLineNum + i, lines[i]));
+        List<AbstractDelta<String>> deltas = patch.getDeltas();
+        if (deltas.isEmpty()) {
+            return;
         }
+        int shownCount = Math.min(deltas.size(), maxModifications);
 
-        if (headerLen + fullContent.length() + footerLen <= targetMaxSize) {
-            // 内容在限制范围内
-            reportBuilder.append(fullContent);
-        } else {
-            // 需要截断 - 显示开头和结尾
-            int halfAvailable = availableSize / 2;
-            StringBuilder headBuilder = new StringBuilder();
-            int headLines = 0;
-            
-            // 填充开头部分
-            for (int i = 0; i < lines.length && headBuilder.length() < halfAvailable; i++) {
-                headBuilder.append(String.format("%s%4d | %s\n", prefix, startLineNum + i, lines[i]));
-                headLines++;
-            }
-            
-            // 填充结尾部分（至少保留10行或剩余行）
-            int tailLines = Math.min(10, lines.length - headLines);
-            StringBuilder tailBuilder = new StringBuilder();
-            for (int i = lines.length - tailLines; i < lines.length; i++) {
-                tailBuilder.append(String.format("%s%4d | %s\n", prefix, startLineNum + i, lines[i]));
-            }
-            
-            // 如果开头+结尾超过可用空间，调整开头部分
-            if (headBuilder.length() + tailBuilder.length() > availableSize) {
-                int excess = headBuilder.length() + tailBuilder.length() - availableSize;
-                String headStr = headBuilder.toString();
-                // 估算每行平均长度，截去开头的多余行
-                int avgLineLen = headLines > 0 ? headStr.length() / headLines : 50;
-                int linesToRemove = excess / avgLineLen + 1;
-                String[] headLineArray = headStr.split("\n");
-                headBuilder = new StringBuilder();
-                for (int i = linesToRemove; i < headLineArray.length && i < headLineArray.length - tailLines + 3; i++) {
-                    if (i > linesToRemove) headBuilder.append("\n");
-                    headBuilder.append(headLineArray[i]);
+        int oldPos = 0;   // 上一处改动结束后的旧行位置
+        int newPos = 0;   // 上一处改动结束后的新行位置
+        boolean firstDelta = true;
+
+        for (int index = 0; index < shownCount; index++) {
+            AbstractDelta<String> delta = deltas.get(index);
+            int oldStart = delta.getSource().getPosition();
+            int newStart = delta.getTarget().getPosition();
+            List<String> deletedLines = delta.getSource().getLines();
+            List<String> insertedLines = delta.getTarget().getLines();
+
+            if (firstDelta) {
+                // 第一处改动前的上下文（旧行号）
+                for (int i = Math.max(0, oldStart - contextLines); i < oldStart; i++) {
+                    report.append(String.format("  %4d | %s\n", i + 1, oldLines.get(i)));
                 }
-                headLines = Math.max(0, headLines - linesToRemove);
+            } else if (oldStart - oldPos <= contextLines * 2) {
+                // 两处改动挨得近：中间未改动的行照常输出，形成连续视图
+                for (int i = newPos; i < newStart; i++) {
+                    report.append(String.format("  %4d | %s\n", i + 1, newLines.get(i)));
+                }
+            } else {
+                // 间隔太远：只保留本段改动前的上下文，中间用省略标记
+                report.append("  ...\n");
+                for (int i = Math.max(oldPos, oldStart - contextLines); i < oldStart; i++) {
+                    report.append(String.format("  %4d | %s\n", i + 1, oldLines.get(i)));
+                }
             }
-            
-            reportBuilder.append(headBuilder);
-            int skippedLines = lines.length - headLines - tailLines;
-            if (skippedLines > 0) {
-                int maxSize = getTargetMaxResponseSize();
-                reportBuilder.append(String.format("%s ... (%d 行已省略，共 %d 行) ...\n",
-                    prefix.isEmpty() ? " " : prefix, skippedLines, lines.length));
-                reportBuilder.append(String.format("\n【提示】当前返回内容大小限制为 %d 字节，内容已截断。\n", maxSize));
-                reportBuilder.append("如需查看完整内容，可使用 dlqq_set_mcp_properties 工具设置 response.max.size 增大限制（最大258048字节）。\n");
+
+            // 被删除/替换的旧行
+            for (int i = 0; i < deletedLines.size(); i++) {
+                report.append(String.format("- %4d | %s\n", oldStart + i + 1, deletedLines.get(i)));
             }
-            reportBuilder.append(tailBuilder);
+            // 新增/替换后的新行
+            for (int i = 0; i < insertedLines.size(); i++) {
+                report.append(String.format("+ %4d | %s\n", newStart + i + 1, insertedLines.get(i)));
+            }
+
+            oldPos = oldStart + deletedLines.size();
+            newPos = newStart + insertedLines.size();
+            firstDelta = false;
         }
 
-        return reportBuilder;
+        // 最后一处改动后的上下文
+        int tailEnd = Math.min(oldLines.size(), oldPos + contextLines);
+        for (int i = oldPos; i < tailEnd; i++) {
+            report.append(String.format("  %4d | %s\n", i + 1, oldLines.get(i)));
+        }
+
+        if (deltas.size() > maxModifications) {
+            report.append("\n  ... (还有 ").append(deltas.size() - maxModifications).append(" 处修改未显示) ...\n");
+        }
     }
 
     /**
@@ -1202,19 +1200,8 @@ public class FileTools {
 
         report.append(headerInfo);
 
-        // 显示旧内容（-）和新内容（+）
-        if (oldLineCount > 0) {
-            // 显示旧内容（被删除）
-            for (int i = 0; i < oldLines.size(); i++) {
-                report.append(String.format("- %4d | %s\n", i + 1, oldLines.get(i)));
-            }
-            report.append("\n");
-        }
-
-        // 显示新内容（新增）
-        for (int i = 0; i < newLines.size(); i++) {
-            report.append(String.format("+ %4d | %s\n", i + 1, newLines.get(i)));
-        }
+        // 只显示差异：改动的行带 - / + 前缀，未改动的上下文行不加前缀
+        appendDiffView(report, oldLines, newLines, 3, 20);
 
         report.append(footerInfo);
         return report.toString();
@@ -1754,28 +1741,8 @@ public class FileTools {
         
         report.append(headerInfo);
 
-        // 计算显示范围
-        int displayStart = Math.max(1, startLine - 5);
-        int displayOldEnd = Math.min(oldTotalLines, endLine + 5);
-
-        // 上文（前5行）
-        for (int i = displayStart - 1; i < startLine - 1 && i < oldLines.size(); i++) {
-            report.append(String.format("  %4d | %s\n", i + 1, oldLines.get(i)));
-        }
-
-        // 被删除的内容 - 使用智能截断
-        if (removedContent != null && !removedContent.isEmpty()) {
-            String[] removedContentLines = removedContent.split("\n");
-            appendContentWithSmartTruncation(report, headerInfo, footerInfo, removedContentLines, startLine, "- ");
-        }
-
-        // 下文（后5行）- 从新文件中获取，行号需要重新计算
-        int newStartLine = startLine; // 新文件中对应删除位置的起始行
-        int contextAfter = 5; // 下文显示5行
-        for (int i = 0; i < contextAfter && (newStartLine - 1 + i) < newLines.size(); i++) {
-            int newLineNum = newStartLine + i;
-            report.append(String.format("  %4d | %s\n", newLineNum, newLines.get(newStartLine - 1 + i)));
-        }
+        // 只显示差异：改动的行带 - / + 前缀，未改动的上下文行不加前缀
+        appendDiffView(report, oldLines, newLines, 5, 20);
 
         report.append(footerInfo);
         return report.toString();
@@ -1945,37 +1912,8 @@ public class FileTools {
         
         report.append(headerInfo);
 
-        // 计算显示范围
-        int displayStart = Math.max(1, startLine - 5);
-        int displayOldEnd = Math.min(oldTotalLines, endLine + 5);
-
-        // 上文（前5行）
-        for (int i = displayStart - 1; i < startLine - 1 && i < oldLines.size(); i++) {
-            report.append(String.format("  %4d | %s\n", i + 1, oldLines.get(i)));
-        }
-
-        // 原始内容（标记为-）
-        if (oldContent != null && !oldContent.isEmpty()) {
-            String[] oldContentLines = oldContent.split("\n");
-            for (int i = 0; i < oldContentLines.length; i++) {
-                report.append(String.format("- %4d | %s\n", startLine + i, oldContentLines[i]));
-            }
-        }
-
-        // 新内容 - 使用智能截断
-        if (newContent != null && !newContent.isEmpty()) {
-            String[] newContentLines = newContent.split("\r?\n");
-            appendContentWithSmartTruncation(report, headerInfo, footerInfo, newContentLines, startLine, "+ ");
-        }
-
-        // 下文（后5行）
-        int newLineOffset = newLineCount - oldLineCount;
-        for (int i = endLine + 1; i <= displayOldEnd && i <= oldLines.size(); i++) {
-            int newLineNum = i + newLineOffset;
-            if (newLineNum <= newLines.size()) {
-                report.append(String.format("  %4d | %s\n", newLineNum, newLines.get(newLineNum - 1)));
-            }
-        }
+        // 只显示差异：改动的行带 - / + 前缀，未改动的上下文行不加前缀
+        appendDiffView(report, oldLines, newLines, 5, 20);
 
         report.append(footerInfo);
         return report.toString();
@@ -2097,25 +2035,14 @@ public class FileTools {
         
         report.append(headerInfo);
 
-        // 计算显示范围
-        int displayStart = Math.max(1, newStartLine - 5);
-        int displayEnd = Math.min(newTotalLines, newEndLine + 5);
-
-        // 上文（前5行）
-        for (int i = displayStart - 1; i < newStartLine - 1 && i < newLines.size(); i++) {
-            report.append(String.format("  %4d | %s\n", i + 1, newLines.get(i)));
+        // 重建插入前的旧行，用于生成差异视图
+        List<String> oldLines = new ArrayList<>(newLines);
+        int removeIndex = newStartLine - 1;
+        for (int i = 0; i < insertLineCount && removeIndex < oldLines.size(); i++) {
+            oldLines.remove(removeIndex);
         }
-
-        // 插入的内容 - 使用智能截断
-        if (insertedContent != null && !insertedContent.isEmpty()) {
-            String[] insertContentLines = insertedContent.split("\\r?\\n");
-            appendContentWithSmartTruncation(report, headerInfo, footerInfo, insertContentLines, newStartLine, "+ ");
-        }
-
-        // 下文（后5行）
-        for (int i = newEndLine; i < displayEnd && i < newLines.size(); i++) {
-            report.append(String.format("  %4d | %s\n", i + 1, newLines.get(i)));
-        }
+        // 只显示差异：改动的行带 - / + 前缀，未改动的上下文行不加前缀
+        appendDiffView(report, oldLines, newLines, 5, 20);
 
         report.append(footerInfo);
         return report.toString();

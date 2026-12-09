@@ -238,7 +238,7 @@ public final class Workspace {
     /**
      * 设置当前工作区的资源权限，并持久化到全局 settings。
      *
-     * @param mode chat / readonly / workspace / approval / highrisk / full / custom
+     * @param mode chat / readonly / workspace / approval / highrisk / full
      * @throws IllegalArgumentException 模式非法或写入配置失败
      */
     public static void setPermission(String mode) {
@@ -524,7 +524,6 @@ public final class Workspace {
             case PERMISSION_APPROVAL:
             case "highrisk":
             case PERMISSION_FULL:
-            case "custom":
                 return value;
             default:
                 return null;

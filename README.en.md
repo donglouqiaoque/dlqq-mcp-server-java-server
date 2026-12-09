@@ -429,16 +429,17 @@ The workspace affects relative paths in file/directory/search/binary/ZIP/Office/
 |---|---|
 | `permission.resource.level` | **Resource permission**: files, directories, commands/processes, archives, MCP data |
 | `permission.operation.level` | **Operation permission**: mouse, keyboard, screen, serial, BLE, WiFi, USB |
-| `tool.policy.<tool>` | Per-tool override when the level is `custom` (allow / approve / deny) |
+| `tool.policy.<tool>` | Per-tool override (allow / approve / deny), takes precedence over the risk level |
 
 Resource permission defaults to `readonly` (read-only mode: reading and listing are allowed, any
 modification, execution and deletion are denied).
-Levels: `chat` < `readonly` < `workspace` < `approval` < `highrisk` < `full` < `custom`.
+Levels: `chat` < `readonly` < `workspace` < `approval` < `highrisk` < `full`.
 `chat` is the stricter level: only the web tools `dlqq_deepseek_web_search` / `dlqq_deepseek_web_fetch`
-are allowed, and every other tool is rejected, including reading files, searching and listing directories.
+and the time query `dlqq_get_current_time` are allowed, and every other tool is rejected, including
+reading files, searching and listing directories.
 
 Operation permission defaults to `readonly` (read-only mode: no peripheral operations).
-Levels: `chat` < `readonly` < `approval` < `highrisk` < `full` < `custom`.
+Levels: `chat` < `readonly` < `approval` < `highrisk` < `full`.
 
 - A new workspace (including process CWD and `default_workspace`) starts as `readonly`; reading works out of the box, escalate with the permission tool when modification is needed;
 - All sessions pointing at the same workspace share one settings file; switching workspace switches settings and permissions;
@@ -1163,13 +1164,12 @@ BOCU-1 are obsolete or outside the Unicode standard.
 
 | AI permission level | Safe tools | Risky tools | High-risk tools |
 |---|---|---|---|
-| Chat only | Web tools only, everything else denied | Denied | Denied |
+| Chat only | Web and time tools only, everything else denied | Denied | Denied |
 | Read-only (default) | Allowed | Denied | Denied |
 | Modify inside workspace | Allowed | Allowed inside workspace, denied outside | Denied |
 | Approve outside workspace | Allowed | Allowed inside, approval outside | Approval required inside and outside |
 | Approve high-risk tools | Allowed | Allowed | Approval required inside and outside |
 | Full access | Allowed | Allowed | Allowed |
-| Custom | Per config file | Per config file | Per config file |
 
 **Peripherals**
 
@@ -1180,7 +1180,6 @@ BOCU-1 are obsolete or outside the Unicode standard.
 | Approval required | Allowed | Approval required | Approval required |
 | Approve high-risk tools | Allowed | Allowed | Approval required |
 | Full access | Allowed | Allowed | Allowed |
-| Custom | Per config file | Per config file | Per config file |
 
 **Resource areas**
 
@@ -1253,8 +1252,8 @@ BOCU-1 are obsolete or outside the Unicode standard.
 
 | Tool | Resource risk | Peripheral risk | Default visibility |
 |---|---|---|---|
-| dlqq_deepseek_web_search | Risky | Safe | Full access |
-| dlqq_deepseek_web_fetch | Risky | Safe | Full access |
+| dlqq_deepseek_web_search | Safe | Safe | Full access |
+| dlqq_deepseek_web_fetch | Safe | Safe | Full access |
 
 #### 4.5 Archive (2)
 

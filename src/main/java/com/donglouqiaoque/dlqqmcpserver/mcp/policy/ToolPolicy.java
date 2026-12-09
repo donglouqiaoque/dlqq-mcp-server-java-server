@@ -29,11 +29,11 @@ import java.util.concurrent.ConcurrentHashMap;
  *
  * <p>设置项（工作区 .dlqq/settings/settings.properties）：</p>
  * <ul>
- *   <li>{@code permission.resource.level}：对话模式 / 只读 / workspace / approval（默认） /
- *       highrisk / full / custom</li>
- *   <li>{@code permission.peripheral.level}：对话模式 / 只读 / approval（默认） / highrisk /
- *       full / custom</li>
- *   <li>{@code tool.policy.<工具名>=allow|approve|deny}：自定义权限时逐工具覆盖</li>
+ *   <li>{@code permission.resource.level}：对话模式 / 只读 / workspace / approval /
+ *       highrisk / full</li>
+ *   <li>{@code permission.peripheral.level}：对话模式 / 只读 / approval / highrisk /
+ *       full</li>
+ *   <li>{@code tool.policy.<工具名>=allow|approve|deny}：逐工具覆盖，优先于风险等级判断</li>
  * </ul>
  */
 public final class ToolPolicy {
@@ -120,7 +120,7 @@ public final class ToolPolicy {
             "dlqq_rebuild_debug_project");
 
     /**
-     * 对话模式（资源权限 chat）下唯一允许调用的工具：联网搜索与网页抓取。
+     * 对话模式（资源权限 chat）下允许调用的工具：联网搜索、网页抓取与时间查询。
      *
      * <p>其余工具——包括搜索、读取文件等资源风险为「无危」的工具——一律拒绝。
      * 那些工具的资源风险是 SAFE，会在权限判断处被短路放行，因此 {@link #decide}
@@ -128,7 +128,8 @@ public final class ToolPolicy {
      */
     private static final Set<String> CHAT_MODE_ALLOWED_TOOLS = Set.of(
             "dlqq_deepseek_web_search",
-            "dlqq_deepseek_web_fetch");
+            "dlqq_deepseek_web_fetch",
+            "dlqq_get_current_time");
 
     /** 构建/烧录类工具的默认总超时（秒）。 */
     public static final int BUILD_TOOL_TIMEOUT_SECONDS = 300;
@@ -182,8 +183,9 @@ public final class ToolPolicy {
             if (CHAT_MODE_ALLOWED_TOOLS.contains(toolName)) {
                 return Result.allow();
             }
-            return Result.deny("当前为对话模式：仅允许联网搜索工具"
-                    + "（dlqq_deepseek_web_search / dlqq_deepseek_web_fetch），其它工具一律禁止调用");
+            return Result.deny("当前为对话模式：仅允许联网工具与时间查询"
+                    + "（dlqq_deepseek_web_search / dlqq_deepseek_web_fetch / dlqq_get_current_time），"
+                    + "其它工具一律禁止调用");
         }
 
         String custom = setting(CUSTOM_PREFIX + toolName);
@@ -209,10 +211,11 @@ public final class ToolPolicy {
             }
         }
 
-        // dlqq_overwrite_file：审批前评估覆盖幅度——
+        // dlqq_overwrite_file：仅当工具本身是「高危」时才评估覆盖幅度——
         // 文件不存在直接报错（提示 create_file）；小文件且相似度 >= 90% 时降级为风险工具；
         // 文件过大/无法读取/相似度不足时保持高危。
-        if ("dlqq_overwrite_file".equals(toolName)) {
+        // 工具已被自定义为「风险」或「无危」时不做差异判断，直接按该等级处理。
+        if ("dlqq_overwrite_file".equals(toolName) && risk[0] == Risk.HIGH) {
             OverwriteRiskAssessor.Result assessment = OverwriteRiskAssessor.assess(arguments);
             if (assessment.decision() == OverwriteRiskAssessor.Decision.ERROR) {
                 return Result.error(assessment.message());
@@ -620,9 +623,6 @@ public final class ToolPolicy {
 
     private static Result decideResource(Risk risk, boolean inside) {
         String level = resourceLevel();
-        if ("custom".equals(level)) {
-            return Result.allow();
-        }
         if ("chat".equals(level)) {
             return Result.deny("当前为对话模式：禁止任何资源操作");
         }
@@ -654,9 +654,6 @@ public final class ToolPolicy {
 
     private static Result decideOperation(Risk risk) {
         String level = operationLevel();
-        if ("custom".equals(level)) {
-            return Result.allow();
-        }
         if ("chat".equals(level)) {
             return Result.deny("当前为对话模式：禁止任何外设操作");
         }

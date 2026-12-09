@@ -2950,15 +2950,16 @@ UTF-1 / UTF-EBCDIC / SCSU / BOCU-1 已废弃或不属于 Unicode 标准编码，
 |---|---|
 | `permission.resource.level` | **资源权限**：文件、目录、命令/进程、压缩包、MCP 自身数据等 |
 | `permission.operation.level` | **操作权限**：鼠标、键盘、屏幕、串口、BLE、WiFi、USB 等外设操作 |
-| `tool.policy.<工具名>` | 自定义权限时的逐工具覆盖（allow / approve / deny） |
+| `tool.policy.<工具名>` | 逐个工具的覆盖（allow / approve / deny），优先于风险等级判断 |
 
 **资源权限**默认 `readonly`（只读模式：允许读取文件与列举目录，禁止任何修改、执行与删除），可选值：
-`chat` < `readonly` < `workspace` < `approval` < `highrisk` < `full` < `custom`。
-`chat` 是更严格的等级（**仅允许联网搜索工具** `dlqq_deepseek_web_search` /
-`dlqq_deepseek_web_fetch`，其余工具一律禁止调用——包括读取文件、搜索、列目录等无危工具），需显式降权才会进入。
+`chat` < `readonly` < `workspace` < `approval` < `highrisk` < `full`。
+`chat` 是更严格的等级（**仅允许联网工具与时间查询** `dlqq_deepseek_web_search` /
+`dlqq_deepseek_web_fetch` / `dlqq_get_current_time`，其余工具一律禁止调用——包括读取文件、搜索、
+列目录等无危工具），需显式降权才会进入。
 
 **操作权限**默认 `readonly`（只读模式：禁止任何外设操作），可选值：
-`chat` < `readonly` < `approval` < `highrisk` < `full` < `custom`。
+`chat` < `readonly` < `approval` < `highrisk` < `full`。
 
 - 新工作区（含进程 CWD、`default_workspace`）首次使用即写入默认 `readonly`，可直接读取，需要修改时用权限工具提权；
 - 同一工作区的多个会话共用一份 settings；切换工作区 = 切换 settings 与权限；
@@ -3204,13 +3205,12 @@ DSH 官方 `@deepseek-ai/dsh-mcp-client` 不发送 `_meta`，所有对话共享�
 
 | AI 权限等级 | 无危工具 | 风险工具 | 高危工具 |
 |---|---|---|---|
-| 对话模式 | 仅联网搜索工具可用，其余禁止执行 | 禁止执行 | 禁止执行 |
+| 对话模式 | 仅联网与时间工具可用，其余禁止执行 | 禁止执行 | 禁止执行 |
 | 只读模式（默认） | 允许执行 | 禁止执行 | 禁止执行 |
 | 工作区内修改 | 允许执行 | 工作区内允许，工作区外禁止 | 禁止执行 |
 | 工作区外需要批准 | 允许执行 | 工作区内允许，工作区外需要批准 | 工作区内外均需要批准 |
 | 高危工具需要批准 | 允许执行 | 允许执行 | 工作区内外均需要批准 |
 | 完全权限 | 允许执行 | 允许执行 | 允许执行 |
-| 自定义权限 | 依据配置文件 | 依据配置文件 | 依据配置文件 |
 
 **外设侧**
 
@@ -3221,7 +3221,6 @@ DSH 官方 `@deepseek-ai/dsh-mcp-client` 不发送 `_meta`，所有对话共享�
 | 需要批准 | 允许执行 | 需要批准 | 需要批准 |
 | 高危工具需要批准 | 允许执行 | 允许执行 | 需要批准 |
 | 完全权限 | 允许执行 | 允许执行 | 允许执行 |
-| 自定义权限 | 依据配置文件 | 依据配置文件 | 依据配置文件 |
 
 **资源区域**
 
@@ -3294,8 +3293,8 @@ DSH 官方 `@deepseek-ai/dsh-mcp-client` 不发送 `_meta`，所有对话共享�
 
 | 工具名称 | 资源风险 | 外设风险 | 默认隐藏状态 |
 |---|---|---|---|
-| dlqq_deepseek_web_search | 风险 | 无危 | 完全访问 |
-| dlqq_deepseek_web_fetch | 风险 | 无危 | 完全访问 |
+| dlqq_deepseek_web_search | 无危 | 无危 | 完全访问 |
+| dlqq_deepseek_web_fetch | 无危 | 无危 | 完全访问 |
 
 #### 4.5 压缩解压（2）
 
