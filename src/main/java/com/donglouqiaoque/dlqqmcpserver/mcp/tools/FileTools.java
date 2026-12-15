@@ -1455,15 +1455,18 @@ public class FileTools {
             throw new IOException("文件不存在: " + filePath);
         }
 
-        // 弹出确认对话框
-        String fileName = path.getFileName().toString();
-        boolean confirmed = DialogTools.showApprovalDialog(
-                "确认删除",
-                "确定要删除文件 \"" + fileName + "\" 吗？\n路径: " + path + "\n\n此操作不可恢复！"
-        );
+        // full 权限下不再二次确认：full 表示允许一切
+        if (!Workspace.PERMISSION_FULL.equals(Workspace.getPermission())) {
+            // 弹出确认对话框
+            String fileName = path.getFileName().toString();
+            boolean confirmed = DialogTools.showApprovalDialog(
+                    "确认删除",
+                    "确定要删除文件 \"" + fileName + "\" 吗？\n路径: " + path + "\n\n此操作不可恢复！"
+            );
 
-        if (!confirmed) {
-            return false;
+            if (!confirmed) {
+                return false;
+            }
         }
 
         Files.delete(path);
@@ -2449,23 +2452,26 @@ public class FileTools {
             }
         }
 
-        // 弹出确认对话框
-        String dirName = path.getFileName().toString();
-        StringBuilder message = new StringBuilder();
-        message.append("确定要删除目录 \"").append(dirName).append("\" 吗？\n");
-        message.append("路径: ").append(path).append("\n");
-        if (fileCount > 0 || dirCount > 0) {
-            message.append("包含: ").append(fileCount).append(" 个文件, ").append(dirCount).append(" 个子目录\n");
-        }
-        message.append("\n此操作不可恢复！");
+        // full 权限下不再二次确认：full 表示允许一切
+        if (!Workspace.PERMISSION_FULL.equals(Workspace.getPermission())) {
+            // 弹出确认对话框
+            String dirName = path.getFileName().toString();
+            StringBuilder message = new StringBuilder();
+            message.append("确定要删除目录 \"").append(dirName).append("\" 吗？\n");
+            message.append("路径: ").append(path).append("\n");
+            if (fileCount > 0 || dirCount > 0) {
+                message.append("包含: ").append(fileCount).append(" 个文件, ").append(dirCount).append(" 个子目录\n");
+            }
+            message.append("\n此操作不可恢复！");
 
-        boolean confirmed = DialogTools.showApprovalDialog(
-                "确认删除目录",
-                message.toString()
-        );
+            boolean confirmed = DialogTools.showApprovalDialog(
+                    "确认删除目录",
+                    message.toString()
+            );
 
-        if (!confirmed) {
-            return false;
+            if (!confirmed) {
+                return false;
+            }
         }
 
         // 递归删除目录

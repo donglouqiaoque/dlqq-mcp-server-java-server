@@ -225,15 +225,18 @@ public class RunCommandTools {
                     noWait = Boolean.parseBoolean(String.valueOf(noWaitObj).trim());
                 }
 
-                // 显示确认对话框（倒计时与工具总超时同量级）
-                int approvalSeconds = approvalTimeoutSeconds();
-                boolean approved = showApprovalDialog(command, workingDir, timeout, noWait,
-                        shellLabel(SHELL_CMD), approvalSeconds);
+                // full 权限下不再二次确认：full 表示允许一切，高危工具也直接执行
+                if (!Workspace.PERMISSION_FULL.equals(Workspace.getPermission())) {
+                    // 显示确认对话框（倒计时与工具总超时同量级）
+                    int approvalSeconds = approvalTimeoutSeconds();
+                    boolean approved = showApprovalDialog(command, workingDir, timeout, noWait,
+                            shellLabel(SHELL_CMD), approvalSeconds);
 
-                if (!approved) {
-                    return createErrorResult(lastApprovalTimedOut
-                            ? "用户超时未批准（审批倒计时 " + approvalSeconds + " 秒内未点击），命令未执行"
-                            : "用户取消了命令执行");
+                    if (!approved) {
+                        return createErrorResult(lastApprovalTimedOut
+                                ? "用户超时未批准（审批倒计时 " + approvalSeconds + " 秒内未点击），命令未执行"
+                                : "用户取消了命令执行");
+                    }
                 }
 
                 // 执行命令（no_wait=true 时后台启动并立即返回）
@@ -306,13 +309,16 @@ public class RunCommandTools {
                 noWait = Boolean.parseBoolean(String.valueOf(noWaitObj).trim());
             }
 
-            int approvalSeconds = approvalTimeoutSeconds();
-            boolean approved = showApprovalDialog(command, workingDir, timeout, noWait,
-                    shellLabel, approvalSeconds);
-            if (!approved) {
-                return createErrorResult(lastApprovalTimedOut
-                        ? "用户超时未批准（审批倒计时 " + approvalSeconds + " 秒内未点击），命令未执行"
-                        : "用户取消了命令执行");
+            // full 权限下不再二次确认：full 表示允许一切，高危工具也直接执行
+            if (!Workspace.PERMISSION_FULL.equals(Workspace.getPermission())) {
+                int approvalSeconds = approvalTimeoutSeconds();
+                boolean approved = showApprovalDialog(command, workingDir, timeout, noWait,
+                        shellLabel, approvalSeconds);
+                if (!approved) {
+                    return createErrorResult(lastApprovalTimedOut
+                            ? "用户超时未批准（审批倒计时 " + approvalSeconds + " 秒内未点击），命令未执行"
+                            : "用户取消了命令执行");
+                }
             }
             return executeCommand(command, workingDir, timeout, noWait, shell);
         });

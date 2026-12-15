@@ -404,7 +404,7 @@ The workspace is the **base directory for all relative paths** used by tools. De
 | `readonly` | Read-only (default) | Every file modification is rejected (create/write/append/delete/move/rename/batch replace/BOM/image output/ZIP output, …); reading is unrestricted |
 | `workspace` | Workspace-only | Only files inside the workspace may be modified; outside paths are rejected |
 | `approval` | Outside-workspace approval | Inside the workspace: direct writes; outside: a confirmation dialog asks the user first (previous behavior) |
-| `full` | Full permission | Any location may be modified; no outside-workspace confirmation dialog |
+| `full` | Full permission | Any location may be modified; no outside-workspace confirmation dialog; command execution and delete confirmations are skipped too |
 
 The workspace affects relative paths in file/directory/search/binary/ZIP/Office/image/screen/dialog/command tools, the script execution directory, BLE script directory, and the base of `.aiignore/.aiwriterules/.aireadrules`. Runtime data lives in `<jar dir>/.dlqq/` and is shared across sessions of the same workspace.
 
@@ -718,7 +718,7 @@ All settings live in `<workspace>/.dlqq/settings/settings.properties` (the works
 ### File & directory operations
 
 - Write operations create missing parent directories.
-- Delete operations (`dlqq_delete_file`, `dlqq_delete_dir`) open a JFrame confirmation showing the target; cancel returns “operation cancelled”.
+- Delete operations (`dlqq_delete_file`, `dlqq_delete_dir`) open a JFrame confirmation showing the target (skipped at full permission); cancel returns “operation cancelled”.
 - Batch replace (`dlqq_replace_text_in_dir`) returns a per-file report and respects the AI rule files. It reuses the file-extension scope of the most recent `dlqq_search_text_in_dir` call with the same directory and search text; if no such search was recorded, the call is rejected **before** any approval prompt is shown.
 - Line-based edits accept `end_line = -1` (end of file); out-of-range values are clamped.
 - Text operations support `charset`; the default is UTF-8. Binary reads/writes use hex text.
@@ -807,7 +807,7 @@ Parameter lists below: `name` = required, `[name]` = optional. Path parameters a
 | `dlqq_replace_text_in_file` | `file_path`*, `search_text`*, `replace_text`*, `[mode]`, `[charset]`, `[start_line]`, `[end_line]` | `mode`: text / regex; shows changed lines with ±5 context; requires the whole file read via `dlqq_read_file` **or** a prior search of the same file with the same `search_text` + `mode` |
 | `dlqq_replace_text_in_dir` | `dir_path`*, `search_text`*, `replace_text`*, `[mode]`, `[charset]`, `[file_extensions]`, `[max_files]` | Batch replace with report; respects AI rules; reuses the latest matching `dlqq_search_text_in_dir` record (same dir/text/mode) and verifies the extension scope plus identical file count, mtime and size of every matched file — otherwise rejected |
 | `dlqq_remove_text_in_file` | `file_path`*, `search_text`*, `[mode]`, `[charset]`, `[start_line]`, `[end_line]` | Replace matched text with empty string; same read-before-modify rule as `dlqq_replace_text_in_file` |
-| `dlqq_delete_file` | `file_path`* | Confirmation dialog |
+| `dlqq_delete_file` | `file_path`* | Confirmation dialog (skipped at full permission) |
 | `dlqq_copy_file` | `source_path`*, `target_path`* | Overwrites target; creates directories |
 | `dlqq_move_file` | `source_path`*, `target_path`* | Overwrites target; creates directories |
 | `dlqq_rename_file` | `source_path`*, `new_name`* | Renames within the same directory |
@@ -818,7 +818,7 @@ Parameter lists below: `name` = required, `[name]` = optional. Path parameters a
 |------|------------|-------|
 | `dlqq_mdir` | `dir_path`* | Parent must exist |
 | `dlqq_mdirs` | `dir_path`* | Creates all parents |
-| `dlqq_delete_dir` | `dir_path`* | Recursive, confirmation dialog |
+| `dlqq_delete_dir` | `dir_path`* | Recursive, confirmation dialog (skipped at full permission) |
 | `dlqq_copy_dir` | `source_path`*, `target_path`* | Recursive copy |
 | `dlqq_move_dir` | `source_path`*, `target_path`* | Existing target is deleted first |
 | `dlqq_rename_dir` | `source_path`*, `new_name`* | Same directory |
@@ -970,9 +970,9 @@ Notes:
 
 | Tool | Parameters | Notes |
 |------|------------|-------|
-| `dlqq_run_command` | `command`*, `[working_dir]`, `[timeout]`, `[no_wait]` | Runs through `cmd /c` (or `sh -c`); JFrame confirmation before execution; `no_wait=true` starts it in the background and returns the PID and log path immediately; when `timeout` expires the process is **not killed** but handed to the background registry and the result reports the background ID, PID and log path |
-| `dlqq_run_powershell` | `command`*, `[working_dir]`, `[timeout]`, `[no_wait]` | Runs through `powershell.exe` (Windows PowerShell 5.1); JFrame confirmation; same parameters as `dlqq_run_command` |
-| `dlqq_run_pwsh` | `command`*, `[working_dir]`, `[timeout]`, `[no_wait]` | Runs through `pwsh.exe` (PowerShell 7+); JFrame confirmation; same parameters as `dlqq_run_command` |
+| `dlqq_run_command` | `command`*, `[working_dir]`, `[timeout]`, `[no_wait]` | Runs through `cmd /c` (or `sh -c`); JFrame confirmation before execution (skipped at full permission); `no_wait=true` starts it in the background and returns the PID and log path immediately; when `timeout` expires the process is **not killed** but handed to the background registry and the result reports the background ID, PID and log path |
+| `dlqq_run_powershell` | `command`*, `[working_dir]`, `[timeout]`, `[no_wait]` | Runs through `powershell.exe` (Windows PowerShell 5.1); JFrame confirmation (skipped at full permission); same parameters as `dlqq_run_command` |
+| `dlqq_run_pwsh` | `command`*, `[working_dir]`, `[timeout]`, `[no_wait]` | Runs through `pwsh.exe` (PowerShell 7+); JFrame confirmation (skipped at full permission); same parameters as `dlqq_run_command` |
 
 ### Office tools (2)
 

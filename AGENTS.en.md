@@ -140,7 +140,7 @@ Full examples are in the "8) Connect over HTTP (Streamable HTTP)" section of [RE
 
 ### Version
 
-- The version comes from `pom.xml` `<revision>` (currently `v0.1.0-alpha.6`); there is no debug/release split and no `config.properties`.
+- The version comes from `pom.xml` `<revision>` (currently `v0.1.1-alpha.1`); there is no debug/release split and no `config.properties`.
 - Maven writes the version and build time into the JAR manifest.
 
 ### Scripts

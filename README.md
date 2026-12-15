@@ -44,7 +44,7 @@
 | `dlqq_replace_text_in_file` | 替换文件中的文本（支持正则，支持字符集；需先用 `dlqq_read_file` 读过整个文件，或用相同 search_text + mode 搜索过该文件） |
 | `dlqq_replace_text_in_dir` | 在目录下所有文件中批量替换文本（支持正则，遵循AI规则；沿用最近一次相同目录/搜索文本/mode 的 `dlqq_search_text_in_dir` 记录，并校验扩展名范围与匹配文件的数量、每个文件的修改时间和大小一致，未搜索过或目录已变动会直接拒绝） |
 | `dlqq_remove_text_in_file` | 删除文件中匹配的文本（支持正则，相当于替换为空；读取校验规则同 `dlqq_replace_text_in_file`） |
-| `dlqq_delete_file` | 删除文件（带确认对话框） |
+| `dlqq_delete_file` | 删除文件（非 full 权限下带确认对话框） |
 | `dlqq_copy_file` | 复制文件 |
 | `dlqq_move_file` | 移动文件 |
 | `dlqq_rename_file` | 重命名文件（同目录下修改文件名） |
@@ -55,7 +55,7 @@
 |---------|------|
 | `dlqq_mdir` | 创建文件夹（父目录必须已存在） |
 | `dlqq_mdirs` | 创建文件夹（自动创建所有父文件夹） |
-| `dlqq_delete_dir` | 删除文件夹（带确认对话框，递归删除） |
+| `dlqq_delete_dir` | 删除文件夹（非 full 权限下带确认对话框，递归删除） |
 | `dlqq_copy_dir` | 复制文件夹（递归复制） |
 | `dlqq_move_dir` | 移动文件夹 |
 | `dlqq_rename_dir` | 重命名文件夹（同目录下修改文件夹名） |
@@ -262,12 +262,12 @@ BLE 的 UI 已用 **Java Swing** 重写并并入控制台窗口；Python 仅保�
 
 | 工具名称 | 描述 |
 |---------|------|
-| `dlqq_run_command` | 通过 **cmd.exe /c** 执行命令行指令（需要用户审批），支持设置工作目录、超时时间，以及 `no_wait`（后台启动、立即返回，不等待命令结束） |
-| `dlqq_run_powershell` | 通过 **powershell.exe**（Windows PowerShell 5.1）执行脚本（需要用户审批），参数与 `dlqq_run_command` 相同 |
-| `dlqq_run_pwsh` | 通过 **pwsh.exe**（PowerShell 7+）执行脚本（需要用户审批），参数与 `dlqq_run_command` 相同 |
+| `dlqq_run_command` | 通过 **cmd.exe /c** 执行命令行指令（非 full 权限下需要用户确认），支持设置工作目录、超时时间，以及 `no_wait`（后台启动、立即返回，不等待命令结束） |
+| `dlqq_run_powershell` | 通过 **powershell.exe**（Windows PowerShell 5.1）执行脚本（非 full 权限下需要用户确认），参数与 `dlqq_run_command` 相同 |
+| `dlqq_run_pwsh` | 通过 **pwsh.exe**（PowerShell 7+）执行脚本（非 full 权限下需要用户确认），参数与 `dlqq_run_command` 相同 |
 
 **说明**：
-- **执行前必须通过 JFrame 弹窗获得用户确认**
+- **非 full 权限下执行前会通过 JFrame 弹窗获得用户确认**（full 权限直接执行）
 - 支持设置工作目录，命令将在指定目录下执行
 - 支持设置超时时间（1-600秒，默认60秒）
 - 三个工具分别通过 `cmd /c`、`powershell.exe`、`pwsh.exe` 执行（Linux/Mac 上 `dlqq_run_command` 用 `sh -c`，两个 PowerShell 工具用 `pwsh`）
@@ -1162,7 +1162,7 @@ curl -X POST http://localhost:49129/mcp -H "Content-Type: application/json" \
 
 ### 9. dlqq_delete_file
 
-删除文件，会弹出确认对话框。
+删除文件。非 full 权限下会弹出确认对话框。
 
 **参数**：
 - `file_path` (string, 必需): 要删除的文件路径
@@ -1252,7 +1252,7 @@ curl -X POST http://localhost:49129/mcp -H "Content-Type: application/json" \
 
 ### 15. dlqq_delete_dir
 
-删除文件夹（带确认对话框，递归删除所有内容）。
+删除文件夹（递归删除所有内容；非 full 权限下带确认对话框）。
 
 **参数**：
 - `dir_path` (string, 必需): 要删除的文件夹路径
@@ -1264,7 +1264,7 @@ curl -X POST http://localhost:49129/mcp -H "Content-Type: application/json" \
 }
 ```
 
-**说明**：删除前会弹出确认对话框，显示目录包含的文件和子目录数量。
+**说明**：非 full 权限下删除前会弹出确认对话框，显示目录包含的文件和子目录数量；full 权限直接删除。
 
 ### 16. dlqq_copy_dir
 
@@ -2259,7 +2259,7 @@ curl -X POST http://localhost:49129/mcp -H "Content-Type: application/json" \
 | `readonly` | 只读模式（默认） | 禁止任何文件修改（创建/写入/追加/删除/移动/重命名/批量替换/BOM/图片输出/压缩输出等），读取不受限 |
 | `workspace` | 工作区修改 | 只允许修改工作区内的文件，工作区外直接拒绝 |
 | `approval` | 工作区外审批 | 工作区内直接修改；工作区外弹确认框，用户确认后才执行（与旧行为一致） |
-| `full` | 完全权限 | 允许修改任意位置的文件，不再弹“项目目录外”确认框 |
+| `full` | 完全权限 | 允许修改任意位置的文件，不再弹“项目目录外”确认框；命令执行与删除文件/目录的二次确认弹窗也跳过 |
 
 **优先级**：启动参数 `--workspace`（启动时） > 运行期 `dlqq_workspace_set` > 进程 CWD；权限则始终以当前工作区的配置文件为准（文件不存在时为 `readonly`）。
 
@@ -2901,7 +2901,7 @@ UTF-1 / UTF-EBCDIC / SCSU / BOCU-1 已废弃或不属于 Unicode 标准编码，
 
 ### 102. dlqq_run_command
 
-执行命令行指令（需要用户审批）。执行前会弹出确认对话框，用户可以选择执行或取消。支持设置工作目录、超时时间；`no_wait=true` 时命令在后台启动并立即返回 PID 与日志路径，适合启动服务等常驻命令。
+执行命令行指令（非 full 权限下需要用户审批）。非 full 权限下执行前会弹出确认对话框，用户可以选择执行或取消。支持设置工作目录、超时时间；`no_wait=true` 时命令在后台启动并立即返回 PID 与日志路径，适合启动服务等常驻命令。
 
 **参数**：
 - `command` (string, 必需): 要执行的命令行指令，如 `"echo Hello World"`, `"dir"`, `"java -version"`
@@ -2933,7 +2933,7 @@ UTF-1 / UTF-EBCDIC / SCSU / BOCU-1 已废弃或不属于 Unicode 标准编码，
 ```
 
 **说明**：
-- **执行前必须通过 JFrame 弹窗获得用户确认**
+- **非 full 权限下执行前会通过 JFrame 弹窗获得用户确认**（full 权限直接执行）
 - 确认对话框会显示完整的命令、工作目录和超时时间
 - 用户可以选择"执行命令"或"取消"
 - Windows 使用 `cmd /c` 执行，Linux/Mac 使用 `sh -c` 执行
