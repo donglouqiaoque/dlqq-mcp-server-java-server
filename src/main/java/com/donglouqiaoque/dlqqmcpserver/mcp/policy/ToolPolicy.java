@@ -85,6 +85,7 @@ public final class ToolPolicy {
             "dlqq_workspace_set",
             "dlqq_workspace_get",
             "dlqq_workspace_reset",
+            "dlqq_workspace_permission_get",
             "dlqq_workspace_permission_set",
             "dlqq_get_mcp_version",
             "dlqq_get_cwd_path",
@@ -119,17 +120,12 @@ public final class ToolPolicy {
             "dlqq_rebuild_run_project",
             "dlqq_rebuild_debug_project");
 
-    /**
-     * 对话模式（资源权限 chat）下允许调用的工具：联网搜索、网页抓取与时间查询。
-     *
-     * <p>其余工具——包括搜索、读取文件等资源风险为「无危」的工具——一律拒绝。
-     * 那些工具的资源风险是 SAFE，会在权限判断处被短路放行，因此 {@link #decide}
-     * 必须在本集合之外、任何风险判断之前完成拦截。</p>
-     */
+    /** 资源权限为 chat 时可直接使用的工具。独立审批的工作区管理工具见 decide。 */
     private static final Set<String> CHAT_MODE_ALLOWED_TOOLS = Set.of(
             "dlqq_deepseek_web_search",
             "dlqq_deepseek_web_fetch",
-            "dlqq_get_current_time");
+            "dlqq_get_current_time",
+            "dlqq_workspace_permission_get");
 
     /** 构建/烧录类工具的默认总超时（秒）。 */
     public static final int BUILD_TOOL_TIMEOUT_SECONDS = 300;
@@ -168,24 +164,21 @@ public final class ToolPolicy {
 
     /** 判定一次工具调用。 */
     public static Result decide(String toolName, Map<String, Object> arguments) {
-        // 权限/工作区管理工具：任意权限等级下都可调用；
-        // 降权直接执行、提权由工具自身弹带倒计时的审批窗口（与提权工具逻辑一致）
+        // 工作区切换和权限变更由各工具检查目标并按需审批，避免降权也弹通用高危审批。
         if ("dlqq_workspace_permission_set".equals(toolName)
                 || "dlqq_workspace_set".equals(toolName)
                 || "dlqq_workspace_reset".equals(toolName)) {
             return Result.allow();
         }
 
-        // 对话模式：只放行联网工具，其余一律拒绝。
-        // 必须放在下面的 SAFE 短路之前——读取、搜索等无危工具的资源风险是 SAFE，
-        // 会在权限判断处被直接放行，拦截若不前置就形同虚设。
+        // 在 SAFE 短路之前执行白名单检查，普通文件读取、搜索和工作区详情仍受限。
         if ("chat".equals(resourceLevel())) {
             if (CHAT_MODE_ALLOWED_TOOLS.contains(toolName)) {
                 return Result.allow();
             }
-            return Result.deny("当前为对话模式：仅允许联网工具与时间查询"
-                    + "（dlqq_deepseek_web_search / dlqq_deepseek_web_fetch / dlqq_get_current_time），"
-                    + "其它工具一律禁止调用");
+            return Result.deny("当前为对话模式，禁止调用该工具。可使用联网与时间工具、"
+                    + "dlqq_workspace_permission_get 查询权限、dlqq_workspace_permission_set 设置权限"
+                    + "（提权需用户批准）。工作区切换和重置仍按原规则审批。");
         }
 
         String custom = setting(CUSTOM_PREFIX + toolName);

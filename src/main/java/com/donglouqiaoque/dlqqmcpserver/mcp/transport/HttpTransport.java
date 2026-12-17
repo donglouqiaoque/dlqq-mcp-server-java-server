@@ -1,6 +1,8 @@
 package com.donglouqiaoque.dlqqmcpserver.mcp.transport;
 
 import com.donglouqiaoque.dlqqmcpserver.mcp.protocol.JsonRpcMessage;
+import com.donglouqiaoque.dlqqmcpserver.mcp.protocol.McpProtocol;
+import com.donglouqiaoque.dlqqmcpserver.mcp.protocol.McpSchema;
 import com.donglouqiaoque.dlqqmcpserver.utils.SessionScope;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
@@ -15,6 +17,7 @@ import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.net.BindException;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
@@ -48,6 +51,7 @@ public class HttpTransport implements McpTransport {
 
     /** HTTP 监听端口（端口被占用、由用户重新指定时更新为最终生效的端口） */
     private volatile int port;
+    private final InetAddress bindAddress;
     /** MCP 端点路径 */
     private final String path;
     /** HTTP 服务器 */
@@ -75,8 +79,7 @@ public class HttpTransport implements McpTransport {
     private final List<SseClient> sseClients = new CopyOnWriteArrayList<>();
 
     /**
-     * 已发放的会话 ID（initialize 时生成）。
-     * 服务端重启后集合清空，旧会话的请求会收到 404，客户端据此重新初始化。
+     * 仅旧版 initialize 成功后发放。兼容无法在服务重启后重新握手的旧客户端。
      */
     private final Set<String> sessions = ConcurrentHashMap.newKeySet();
 
@@ -91,6 +94,11 @@ public class HttpTransport implements McpTransport {
     }
 
     public HttpTransport(int port, String path) {
+        this(null, port, path);
+    }
+
+    HttpTransport(InetAddress bindAddress, int port, String path) {
+        this.bindAddress = bindAddress;
         this.port = port;
         this.path = (path == null || path.trim().isEmpty()) ? "/mcp" : path;
     }
@@ -145,8 +153,8 @@ public class HttpTransport implements McpTransport {
         int candidate = defaultPort;
         while (true) {
             try {
-                HttpServer server = HttpServer.create(new InetSocketAddress(candidate), 0);
-                this.port = candidate;
+                HttpServer server = HttpServer.create(new InetSocketAddress(bindAddress, candidate), 0);
+                this.port = server.getAddress().getPort();
                 return server;
             } catch (BindException e) {
                 logger.warn("[HttpTransport] Port {} already in use", candidate);
@@ -273,8 +281,18 @@ public class HttpTransport implements McpTransport {
 
     private void handleExchange(HttpExchange exchange) {
         try {
+            if (!McpHttpHeaders.validOrigin(exchange.getRequestHeaders())) {
+                sendEmpty(exchange, 403);
+                return;
+            }
             setCommonHeaders(exchange);
             String method = exchange.getRequestMethod();
+            if (("GET".equals(method) || "DELETE".equals(method)) && McpSchema.LATEST_PROTOCOL_VERSION.equals(
+                    exchange.getRequestHeaders().getFirst(McpHttpHeaders.VERSION))) {
+                exchange.getResponseHeaders().set("Allow", "POST, OPTIONS");
+                sendEmpty(exchange, 405);
+                return;
+            }
             switch (method) {
                 case "POST":
                     handlePost(exchange);
@@ -310,9 +328,15 @@ public class HttpTransport implements McpTransport {
 
     private void setCommonHeaders(HttpExchange exchange) {
         exchange.getResponseHeaders().set("Content-Type", "application/json; charset=utf-8");
-        exchange.getResponseHeaders().set("Access-Control-Allow-Origin", "*");
+        String origin = exchange.getRequestHeaders().getFirst("Origin");
+        if (origin != null) {
+            exchange.getResponseHeaders().set("Access-Control-Allow-Origin", origin);
+            exchange.getResponseHeaders().set("Vary", "Origin");
+        }
         exchange.getResponseHeaders().set("Access-Control-Allow-Methods", "POST, GET, DELETE, OPTIONS");
-        exchange.getResponseHeaders().set("Access-Control-Allow-Headers", "Content-Type, Accept, Mcp-Session-Id");
+        exchange.getResponseHeaders().set("Access-Control-Allow-Headers",
+                "Content-Type, Accept, Mcp-Session-Id, MCP-Protocol-Version, Mcp-Method, Mcp-Name");
+        exchange.getResponseHeaders().set("Access-Control-Expose-Headers", "Mcp-Session-Id");
     }
 
     private void handlePost(HttpExchange exchange) throws IOException {
@@ -333,15 +357,21 @@ public class HttpTransport implements McpTransport {
         logger.info("[HttpTransport] Received JSON-RPC request: method={}, id={}, isNotification={}",
                 request.getMethod(), request.getId(), request.isNotification());
 
-        // 协议会话管理：initialize 时发放 Mcp-Session-Id（仅用于协议与 SSE，不用于工作区隔离）。
-        // 工作区隔离只认 params._meta；没有 _meta 的客户端统一落到默认会话（兼容旧客户端）。
-        // 注意：实测 DSH 的客户端收到 404 不会自动重新 initialize，因此不做强制校验。
-        if ("initialize".equals(request.getMethod())) {
-            String protocolSessionId = UUID.randomUUID().toString();
-            sessions.add(protocolSessionId);
-            exchange.getResponseHeaders().set("Mcp-Session-Id", protocolSessionId);
-            logger.info("[HttpTransport] Protocol session created: {}", protocolSessionId);
-        } else {
+        String mismatch = McpHttpHeaders.mismatch(exchange.getRequestHeaders(), request);
+        if (mismatch != null) {
+            sendJson(exchange, 400, jsonRpcError(request.getId(), JsonRpcMessage.ERROR_HEADER_MISMATCH,
+                    "Missing, invalid or mismatched header: " + mismatch));
+            return;
+        }
+        boolean modern = McpProtocol.usesRequestMetadata(request);
+        if (modern && request.isNotification()) {
+            JsonRpcMessage.Response error = McpProtocol.validate(request);
+            if (error != null) {
+                sendJson(exchange, 400, gson.toJson(error));
+                return;
+            }
+        }
+        if (!modern && !"initialize".equals(request.getMethod())) {
             String headerSessionId = exchange.getRequestHeaders().getFirst("Mcp-Session-Id");
             if (headerSessionId != null && !sessions.contains(headerSessionId)) {
                 logger.info("[HttpTransport] Unknown protocol session {} (method={}), accepted statelessly",
@@ -376,9 +406,23 @@ public class HttpTransport implements McpTransport {
             return;
         }
 
+        // 只对成功的旧版握手分配协议会话。新版请求始终独立于已有的会话。
+        if (!modern && !response.isError() && "initialize".equals(request.getMethod())) {
+            String protocolSessionId = UUID.randomUUID().toString();
+            sessions.add(protocolSessionId);
+            exchange.getResponseHeaders().set("Mcp-Session-Id", protocolSessionId);
+        }
         String json = gson.toJson(response);
         logger.debug("[HttpTransport] Response JSON: {} bytes", json.length());
-        sendJson(exchange, 200, json);
+        int status = 200;
+        if (modern && response.isError()) {
+            status = switch (response.getError().getCode()) {
+                case JsonRpcMessage.ERROR_METHOD_NOT_FOUND -> 404;
+                case JsonRpcMessage.ERROR_INTERNAL_ERROR -> 500;
+                default -> 400;
+            };
+        }
+        sendJson(exchange, status, json);
     }
 
     private void handleGet(HttpExchange exchange) throws IOException {

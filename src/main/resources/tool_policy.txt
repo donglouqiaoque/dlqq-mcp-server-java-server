@@ -122,6 +122,7 @@ dlqq_get_tools_env|S|S|0
 dlqq_workspace_set|H|S|0
 dlqq_workspace_get|S|S|0
 dlqq_workspace_reset|H|S|0
+dlqq_workspace_permission_get|S|S|0
 dlqq_workspace_permission_set|H|S|0
 dlqq_get_cwd_path|S|S|0
 

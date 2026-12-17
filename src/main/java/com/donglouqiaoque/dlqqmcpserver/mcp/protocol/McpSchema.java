@@ -8,8 +8,11 @@ import java.util.Map;
  */
 public class McpSchema {
 
-    // MCP协议版本 - 更新到最新版本，服务器将根据客户端请求返回相应版本
-    public static final String LATEST_PROTOCOL_VERSION = "2025-11-25";
+    // 2026-07-28 起按请求声明版本。initialize 只协商使用握手的历史版本。
+    public static final String LATEST_PROTOCOL_VERSION = "2026-07-28";
+    public static final String LATEST_INITIALIZE_VERSION = "2025-11-25";
+    public static final List<String> SUPPORTED_VERSIONS = List.of(
+            LATEST_PROTOCOL_VERSION, LATEST_INITIALIZE_VERSION, "2025-06-18", "2025-03-26", "2024-11-05");
     
     // 支持的能力 - 2025-11-25协议更新
     public static class Capabilities {

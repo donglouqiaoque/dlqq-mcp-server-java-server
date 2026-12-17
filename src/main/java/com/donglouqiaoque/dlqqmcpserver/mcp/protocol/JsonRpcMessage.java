@@ -23,7 +23,7 @@ public abstract class JsonRpcMessage {
         private Object id;
         private String method;
         private Map<String, Object> params;
-        /** 会话标识：来自 params._meta 或 HTTP Mcp-Session-Id，用于单进程多会话。 */
+        /** 工作区会话标识来自 params._meta，与旧版 HTTP 协议会话无关。 */
         private String sessionId;
 
         public Request() {}
@@ -184,4 +184,6 @@ public abstract class JsonRpcMessage {
     public static final int ERROR_METHOD_NOT_FOUND = -32601;
     public static final int ERROR_INVALID_PARAMS = -32602;
     public static final int ERROR_INTERNAL_ERROR = -32603;
+    public static final int ERROR_HEADER_MISMATCH = -32020;
+    public static final int ERROR_UNSUPPORTED_PROTOCOL_VERSION = -32022;
 }

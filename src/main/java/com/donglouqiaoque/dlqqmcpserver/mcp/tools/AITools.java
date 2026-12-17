@@ -96,7 +96,7 @@ public class AITools {
         registerWorkspaceGetTool(server);           // dlqq_workspace_get
         registerGetCwdPathTool(server);             // dlqq_get_cwd_path
         registerWorkspaceResetTool(server);         // dlqq_workspace_reset
-        registerWorkspacePermissionTool(server);    // dlqq_workspace_permission_set
+        registerWorkspacePermissionTool(server);    // dlqq_workspace_permission_get / dlqq_workspace_permission_set
         registerCheckBluetoothTool(server);          // dlqq_check_bluetooth_open
         registerGetToolsEnvTool(server);             // dlqq_get_tools_env
 
@@ -2588,10 +2588,19 @@ public class AITools {
         );
     }
 
-    /**
-     * dlqq_workspace_permission_set - 设置资源权限 / 操作权限（持久化到工作区配置）
-     */
+    /** 权限查询不返回工作区路径、配置文件、会话等额外信息。 */
     private void registerWorkspacePermissionTool(McpServer server) {
+        server.addTool("dlqq_workspace_permission_get",
+            "查询当前工作区的资源权限 resource_mode 和操作权限 operation_mode。无需参数，chat 对话模式下也可用。",
+            new ToolInputSchema(Collections.emptyMap(), Collections.emptyList()),
+            arguments -> {
+                try {
+                    return textResult("当前工作区权限\n" + permissionSummary(Workspace.currentPermissions()));
+                } catch (IOException | IllegalArgumentException e) {
+                    return errorResult("读取工作区权限失败，请检查当前工作区配置");
+                }
+            });
+
         Map<String, Object> properties = new HashMap<>();
         Map<String, Object> resourceProp = new HashMap<>();
         resourceProp.put("type", "string");
@@ -2602,116 +2611,51 @@ public class AITools {
         operationProp.put("description", "操作权限：chat（对话）、readonly（只读）、approval（需要批准）、highrisk（高危需批准）、full（完全权限）");
         properties.put("operation_mode", operationProp);
         ToolInputSchema inputSchema = new ToolInputSchema(properties, Collections.emptyList());
-
         server.addTool("dlqq_workspace_permission_set",
-            "设置当前工作区的资源权限（文件/目录/命令等）与操作权限（鼠标/键盘/屏幕/串口/BLE/WiFi/USB 等外设）。"
-                    + "该工具在任意权限等级下都可调用；降权/同级直接执行，提权必须用户批准。"
-                    + "配置写入 <部署目录>/.dlqq/settings/<工作区hash>/settings.properties 的 "
-                    + Workspace.PERMISSION_KEY + " 与 " + Workspace.OPERATION_PERMISSION_KEY,
+            "设置当前工作区的资源权限 resource_mode 与操作权限 operation_mode，至少提供一项。"
+                    + "chat 下可用。任一项提升均需用户批准，全部降权或同级直接执行，未指定项保持不变。",
             inputSchema,
             arguments -> {
-                String resourceMode = arguments == null || arguments.get("resource_mode") == null ? null
-                        : String.valueOf(arguments.get("resource_mode")).trim();
-                String operationMode = arguments == null || arguments.get("operation_mode") == null ? null
-                        : String.valueOf(arguments.get("operation_mode")).trim();
-                if ((resourceMode == null || resourceMode.isEmpty())
-                        && (operationMode == null || operationMode.isEmpty())) {
+                String resource = permissionArgument(arguments, "resource_mode");
+                String operation = permissionArgument(arguments, "operation_mode");
+                if (resource == null && operation == null) {
                     return errorResult("请至少提供 resource_mode（资源权限）或 operation_mode（操作权限）之一");
                 }
-                // 参数校验必须在审批之前：非法权限值直接报错，不弹审批窗口
-                if (resourceMode != null && !resourceMode.isEmpty() && resourceRank(resourceMode) < 0) {
-                    return errorResult("参数错误：resource_mode 非法（" + resourceMode
-                            + "），可选值：chat / readonly / workspace / approval / highrisk / full");
-                }
-                if (operationMode != null && !operationMode.isEmpty() && operationRank(operationMode) < 0) {
-                    return errorResult("参数错误：operation_mode 非法（" + operationMode
-                            + "），可选值：readonly / approval / highrisk / full");
-                }
-                // 特殊规则：降权/同级直接执行，提权必须用户批准
-                StringBuilder escalation = new StringBuilder();
-                if (resourceMode != null && !resourceMode.isEmpty()
-                        && resourceRank(resourceMode) > resourceRank(Workspace.getPermission())) {
-                    escalation.append("资源权限: ").append(Workspace.getPermissionLabel())
-                            .append(" → ").append(resourceMode).append("\n");
-                }
-                if (operationMode != null && !operationMode.isEmpty()
-                        && operationRank(operationMode) > operationRank(Workspace.getOperationPermission())) {
-                    escalation.append("操作权限: ").append(Workspace.getOperationPermissionLabel())
-                            .append(" → ").append(operationMode).append("\n");
-                }
-                if (escalation.length() > 0) {
-                    boolean approved = DialogTools.showApprovalDialog(
-                            "权限提权审批",
-                            "AI 请求提升 MCP 服务器权限：\n\n" + escalation
-                                    + "\n当前工作区: " + Workspace.getRoot() + "\n"
-                                    + "权限配置文件: " + Workspace.getPermissionFile() + "\n\n"
-                                    + "提权后 AI 可执行的操作范围会扩大，是否允许？");
-                    if (!approved) {
-                        return errorResult("用户拒绝提升权限\n资源权限: " + Workspace.getPermissionLabel()
-                                + "\n操作权限: " + Workspace.getOperationPermissionLabel());
-                    }
-                }
                 try {
-                    if (resourceMode != null && !resourceMode.isEmpty()) {
-                        Workspace.setPermission(resourceMode);
+                    Workspace.Permissions before = Workspace.currentPermissions();
+                    Workspace.Permissions target = before.withModes(resource, operation);
+                    if (before.equals(target)) {
+                        return textResult("工作区权限未变化\n" + permissionSummary(before));
                     }
-                    if (operationMode != null && !operationMode.isEmpty()) {
-                        Workspace.setOperationPermission(operationMode);
+                    if (target.raisesFrom(before)) {
+                        boolean approved = DialogTools.showApprovalDialog("权限提权审批",
+                                "AI 请求调整 MCP 服务器权限，以下变更将一起生效。\n\n"
+                                + "当前工作区: " + before.root() + "\n"
+                                + "资源权限: " + before.resourceMode() + " → " + target.resourceMode() + "\n"
+                                + "操作权限: " + before.operationMode() + " → " + target.operationMode() + "\n\n"
+                                + "提权后 AI 可执行的操作范围会扩大，是否允许？");
+                        if (!approved) {
+                            return errorResult("未批准提升权限，本次请求未更改任何权限");
+                        }
                     }
+                    Workspace.applyPermissions(before, target);
+                    return textResult("工作区权限已设置\n" + permissionSummary(target));
                 } catch (IllegalArgumentException e) {
                     return errorResult("设置失败：" + e.getMessage());
+                } catch (IOException e) {
+                    return errorResult("工作区权限读写失败，请检查配置后重试");
                 }
-                return textResult("工作区权限已设置\n===================\n\n"
-                        + "当前工作区: " + Workspace.getRoot() + "\n"
-                        + "资源权限: " + Workspace.getPermissionLabel() + "\n"
-                        + "操作权限: " + Workspace.getOperationPermissionLabel() + "\n"
-                        + "权限配置: " + Workspace.getPermissionFile());
-            }
-        );
+            });
     }
 
-    /** 资源权限等级数值：越大权限越高；未知模式返回 -1。 */
-    private static int resourceRank(String mode) {
-        if (mode == null) {
-            return -1;
-        }
-        switch (mode.trim().toLowerCase()) {
-            case "chat":
-                return 0;
-            case "readonly":
-                return 1;
-            case "workspace":
-                return 2;
-            case "approval":
-                return 3;
-            case "highrisk":
-                return 4;
-            case "full":
-                return 5;
-            default:
-                return -1;
-        }
+    private static String permissionArgument(Map<String, Object> arguments, String key) {
+        Object value = arguments == null ? null : arguments.get(key);
+        return value == null || value.toString().isBlank() ? null : value.toString().trim();
     }
 
-    /** 操作权限等级数值：越大权限越高；未知模式返回 -1。 */
-    private static int operationRank(String mode) {
-        if (mode == null) {
-            return -1;
-        }
-        switch (mode.trim().toLowerCase()) {
-            case "chat":
-                return 0;
-            case "readonly":
-                return 1;
-            case "approval":
-                return 2;
-            case "highrisk":
-                return 3;
-            case "full":
-                return 4;
-            default:
-                return -1;
-        }
+    private static String permissionSummary(Workspace.Permissions permissions) {
+        return "资源权限 (resource_mode): " + permissions.resourceMode() + "\n"
+                + "操作权限 (operation_mode): " + permissions.operationMode();
     }
 
     /**

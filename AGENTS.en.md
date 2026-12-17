@@ -8,15 +8,15 @@
 
 1. **Language and build**: Java 25 + Maven.
 2. **Project role**: an MCP server (stdio transport, JSON-RPC 2.0) for AI agent clients (DeepSeek Harness, Qwen Code, Claude Code, Cursor, Cline, ...). Entry point: `com.donglouqiaoque.dlqqmcpserver.mcp.MCPServerMain`.
-3. **Script location**: build scripts live in `script\` (`build.bat`, `build_and_copy.bat`); runtime and launcher scripts live in `.runtime\` (`make_python_env.bat`, `make_python_env.py`, `start-http.bat`); temporary scripts go to `.ai_res\` (see `AIRES.md`). Do not put `.bat/.ps1/.sh` anywhere else.
+3. **Script location**. Build scripts live in `script\` with `build_jar\build.bat` as the JAR entry point. Runtime and launcher scripts live in `.runtime\` (`make_python_env.bat`, `make_python_env.py`, `start-http.bat`). Temporary scripts go to `.ai_res\` (see `AIRES.md`). Do not put `.bat/.ps1/.sh` anywhere else.
 4. **`.bat` files must be English-only**: a `.bat` file may contain **only English/ASCII characters** — no Chinese at all (comments, `echo` text, prompts and variable descriptions must all be English).
    Reason: the cmd default code page (GBK/936) mixed with UTF-8 garbles Chinese and can even break batch parsing.
 5. **Artifact name**: the JAR is always **`dlqq_mcp_server.jar`**.
 6. **Always build after code changes**: repackage after every code change and replace the JAR in the release directory as described below.
-7. **Single artifact**: the JAR is always named `dlqq_mcp_server.jar`; `build_and_copy.bat` syncs it to `.runtime\`.
+7. **Single artifact**. The JAR is always named `dlqq_mcp_server.jar`. The `script\build_jar\build.bat` script syncs it to `.runtime\`.
 8. **Manual release storage**: `.release\` is only where the user stores zipped release packages; no script handles it.
 9. **Tool changes must update the docs**: after adding, removing or changing an MCP tool, update [README.en.md](README.en.md) and the tool overview in this file.
-10. **Diagnostic logs**: `StdioTransport`, `McpServer` and `MCPServerMain` write detailed connection diagnostics to `<jar dir>/.dlqq/log/<stdio|http>/<startup time>.log` (a new file per start; the timestamp in the file name is **millisecond-precise**, `yyyy-MM-dd_HH-mm-ss-SSS`; logger and stderr merged).
+10. **Diagnostic logs**. Each process atomically creates a separate `<jar dir>/.dlqq/log/<stdio|http>/<startup time>.log` for connection diagnostics and stderr. Timestamps use `yyyy-MM-dd_HH-mm-ss-SSS`. Only name collisions trigger retries with suffixes `-2`, `-3` and so on.
 11. **Temporary files**: temporary files and intermediate output **must not go to the system temp directory on drive C**. Put them under the local temporary working directory inside the project root (see `AIRES.md`), grouped by type, and clean them up when done.
 12. **No scripted bulk code edits**: PowerShell / Python / sed / awk and similar tools must not be used to bulk search-replace or rewrite source code. Every code change must be made file by file and location by location with the editing tool; if a large refactor is really needed, list the changes for user approval first, then apply them one by one.
 13. **No git commands whatsoever (except the read-only check before writing a commit message)**: including but not limited to `git status`, `git diff`, `git log`, `git checkout/restore/reset`, `git add/commit/push/pull/stash`. Version control is handled by the user only; the AI must never run any git command (not even for reading or rollback). **The single exception**: when the user asks for a git commit message, the AI must first run one read-only git command (`git status --short --untracked-files=all`, `git diff --stat`, `git diff --name-status`, etc.) to read the current diff before writing the message — see rule 29. No write operation or rollback is allowed under this exception.
@@ -147,9 +147,8 @@ Full examples are in the "8) Connect over HTTP (Streamable HTTP)" section of [RE
 
 | Script | Purpose | Output |
 |--------|---------|--------|
-| `script\build.bat` | Build only: `mvn clean package -DskipTests` | `target\dlqq_mcp_server.jar` (thin jar) and `target\libs\` |
-| `script\build_and_copy.bat` | Build and sync to `.runtime\` | `.runtime\dlqq_mcp_server.jar`, `.runtime\libs\` |
-| `.runtime\build.bat` | Development build: `[-ai]`; without `-ai` it deletes old `.runtime\libs` jars first (stop the server) and pauses at the end; with `-ai` it is non-blocking + hot-build and can run while the server is running | `.runtime\dlqq_mcp_server.jar`, `.runtime\libs\` |
+| `mvn clean package -DskipTests` | Build only | `target\dlqq_mcp_server.jar` (thin JAR) and `target\libs\` |
+| `script\build_jar\build.bat -ai` | Build and sync, keeping previous dependencies and skipping the pause. Stop the server before a manual build without `-ai` as that clears old dependencies. | `.runtime\dlqq_mcp_server.jar`, `.runtime\libs\` |
 | `.runtime\make_python_env.bat` | One-click rebuild of the project Python env with bleak / ttkbootstrap / pillow | `.runtime\python\` (about 81 MB) |
 | `.runtime\start-http.bat` | Double-click HTTP launcher (uses `java\`, `libs\` and the sibling JAR; asks for the workspace first) | long-running HTTP service |
 | `.runtime\install_dlqq_mcp_dsh_client.bat` | Auto-install the DSH client plugin `dlqq-mcp-client`: download from Gitee first, fall back to GitHub; install dependencies and register it into the DSH profile (`link:` dependency + bundle + enabled patch entry) | `%USERPROFILE%\.dsh\plugins\dlqq-mcp-client`, updated DSH profile config |
@@ -184,8 +183,7 @@ Full examples are in the "8) Connect over HTTP (Streamable HTTP)" section of [RE
 Usage:
 
 ```cmd
-script\build.bat
-script\build_and_copy.bat
+script\build_jar\build.bat -ai
 ```
 
 To change the version, edit `<revision>` in `pom.xml`.
@@ -231,16 +229,15 @@ On a session's first request the server may initialize that session's workspace 
 `_meta`'s session workspace (default key `dsh/workspace`, an absolute directory); an invalid,
 missing or `.dlqq`-nested path silently falls back to the default workspace.
 
-Permissions and timeouts: `permission.resource.level` (resource, default **readonly**: reading and
-listing are allowed, any modification, execution and deletion are denied) and
-`permission.operation.level` (operation, default **readonly**). The stricter `chat` level allows
-only the web tools `dlqq_deepseek_web_search` / `dlqq_deepseek_web_fetch` and the time query
-`dlqq_get_current_time`; every other tool is rejected, including reading files, searching and
-listing directories. A new workspace starts as readonly
-and can be escalated through the permission tool when modification is needed; all sessions on the same workspace share one
-settings file. Permissions can only be changed via `dlqq_workspace_permission_set` (downgrade executes
-directly, escalation shows a countdown approval; `dlqq_set_mcp_properties` / `dlqq_reset_mcp_properties`
-reject protected keys (`permission.*`, `script.*`, `tool.policy.*`, `mcp.tools.*`) before approval).
+Workspace resource permission `permission.resource.level` and operation permission `permission.operation.level` both default to `readonly`.
+All sessions on the same workspace share its settings. With resource permission `chat`, the web tools `dlqq_deepseek_web_search` and
+`dlqq_deepseek_web_fetch` and the time query `dlqq_get_current_time` remain available.
+File reads, searches, directory listings and `dlqq_workspace_get` remain blocked.
+- `dlqq_workspace_permission_get` takes no arguments and returns `resource_mode` and `operation_mode` even in `chat` mode.
+- `dlqq_workspace_permission_set` also works in `chat` mode. Supply at least one level. Omitted levels stay unchanged.
+  Decreases and unchanged levels require no approval. Any increase requires the user to approve the entire request.
+  Rejection, timeout or a change to the workspace or its permissions while approval is pending prevents the update.
+- `dlqq_set_mcp_properties` and `dlqq_reset_mcp_properties` reject protected keys such as `permission.*`, `script.*`, `tool.policy.*` and `mcp.tools.*` before approval.
 Workspace switching always
 requires approval, a failed set keeps the current workspace, and the same workspace returns
 immediately. The tool total timeout = approval + execution, default 50 s, overridable with
@@ -303,7 +300,11 @@ directory (read-only, and only via the whitelisted read tools `dlqq_read_file`, 
 `dlqq_list_dir_tree` and `dlqq_read_bin_file`; writes are always denied). Everything else
 (settings/data/workspace mapping) is denied at every permission level; a workspace must never be
 located under `.dlqq`. The `.dlqq` directory is marked hidden (dos:hidden) on Windows after it is created.
-client falls back to `initialize`); **JAR replacement watcher (poor-man's hot reload)**: every **2 seconds** the
+**Protocol compatibility**. The same JAR handles per-request metadata for MCP `2026-07-28` and legacy `initialize` handshakes (`2025-11-25`, `2025-06-18`, `2025-03-26` and `2024-11-05`).
+Modern clients can call `server/discover` or send tool requests directly. Identify modern requests by reserved protocol metadata and preserve legacy `dsh/*` session isolation. HTTP assigns protocol sessions only after successful legacy initialization.
+After changing the protocol or startup code, run the `StartupRegressionCheck` commands in the README for both stdio and HTTP.
+
+**JAR replacement watcher (poor-man's hot reload)**: every **2 seconds** the
 running process compares the in-memory `BuildInfo.BUILD_TIME` with the JAR manifest `Build-Time`; on mismatch (or file
 mtime/size change) it logs an English error, shows a topmost notice dialog and **rejects new tool calls**; foreground
 tool calls are awaited for at most **5 s** (forced exit on timeout), **background (`no_wait`) calls are not awaited and
@@ -361,7 +362,7 @@ started at the same time and calls `Runtime.halt(0)` if the process is still ali
 process** — it cannot be blocked by a `synchronized` device `closeAll()` or by a shutdown hook.
 ## 6. Tool overview
 
-**144** tools in total. Implementations live in `mcp/tools/`; parameters are documented in [README.en.md](README.en.md).
+The server registers **145** tools. Implementations live in `mcp/tools/`. See [README.en.md](README.en.md) for parameters.
 Two web tools exist: `dlqq_deepseek_web_search` / `dlqq_deepseek_web_fetch`, both backed by the DeepSeek Web Tools API (`web.*` settings
 are per workspace and store only the *name* of the environment variable holding the API Key).
 All 13 project build/chip/run/debug tools are registered again and are **resource RISK** (they run the configured script directly,
@@ -386,13 +387,13 @@ use the new names (`dlqq_kill_command`, ...).
 | Image / Office | 3 | image conversion, Office read and conversion |
 | Time / calculators | 4 | time 1 + calculators 3 |
 | Command execution & background | 18 | 3 command tools + 5 background managers per shell (new `dlqq_kill_*` names) |
-| MCP data/properties | 13 | version/property read+write, workspace, cleanup; only `dlqq_mcp_refresh_tools` remains (`set_tool_state`/reset/run source-masked) |
+| MCP data/properties | 14 | version/property read+write, workspace, cleanup; only `dlqq_mcp_refresh_tools` remains (`set_tool_state`/reset/run source-masked) |
 | Project build / script setting | 26 | 13 execution tools (`dlqq_build_project`, ..., resource RISK, run directly once configured) + 13 setters (`dlqq_set_*_script`, resource HIGH, every script-path change needs approval) |
 | Tool list / environment | 2 | `dlqq_get_tool_list`, `dlqq_get_tools_env` |
 
 **Dynamic tool management**: `dlqq_mcp_refresh_tools` stays fully accessible and only pushes `notifications/tools/list_changed`; `dlqq_mcp_set_tool_state` (sets a tool's resource/peripheral risk and visibility, itself included) is **source-masked but fully implemented**, and `dlqq_mcp_reset_tools` / `dlqq_mcp_run_tools` are source-masked as well. `mcp.tools.excluded` is still read by the server, but no registered tool can modify it right now; in HTTP mode a refresh needs an open SSE connection.
 
-**Workspace**: `dlqq_workspace_set` / `dlqq_workspace_get` / `dlqq_workspace_reset` / `dlqq_workspace_permission_set` / `dlqq_get_cwd_path`, plus the `--workspace <dir>` startup argument. The default workspace is the process CWD; when the CWD is unusable or a fallback is needed the server uses `<jar dir>/default_workspace` (the CWD is never a fallback target). **The workspace path is not persisted**. Permissions use two settings: `permission.resource.level` (resource, default readonly for a new workspace) and `permission.operation.level` (operation, default readonly). All other settings (`script.*`, `response.max.size`, `mcp.tools.excluded`, ...) are persisted in `<jar dir>/.dlqq/settings/<workspace hash>/settings.properties`, and switching the workspace reloads them. Relative paths, script working directories and AI rule bases are resolved against the workspace; cache, data and settings are all workspace-scoped (no per-session split) — cache lives at `<jar dir>/.dlqq/cache/<workspace hash>/` and AI may only read/write content inside that workspace cache directory.
+**Workspace**: `dlqq_workspace_set` / `dlqq_workspace_get` / `dlqq_workspace_reset` / `dlqq_workspace_permission_get` / `dlqq_workspace_permission_set` / `dlqq_get_cwd_path`, plus the `--workspace <dir>` startup argument. The default workspace is the process CWD; when the CWD is unusable or a fallback is needed the server uses `<jar dir>/default_workspace` (the CWD is never a fallback target). **The workspace path is not persisted**. Permissions use two settings: `permission.resource.level` (resource, default readonly for a new workspace) and `permission.operation.level` (operation, default readonly). All other settings (`script.*`, `response.max.size`, `mcp.tools.excluded`, ...) are persisted in `<jar dir>/.dlqq/settings/<workspace hash>/settings.properties`, and switching the workspace reloads them. Relative paths, script working directories and AI rule bases are resolved against the workspace; cache, data and settings are all workspace-scoped (no per-session split) — cache lives at `<jar dir>/.dlqq/cache/<workspace hash>/` and AI may only read/write content inside that workspace cache directory.
 
 **Script tool rules**: `dlqq_build_project` / `dlqq_rebuild_project` / `dlqq_chip_*` / `dlqq_*erase_download` / `dlqq_run_project` / `dlqq_debug_project` and friends have **no built-in default script paths**. When unconfigured they fail with "configure the tool path first" and point at the matching `dlqq_set_*_script`. Settings are written under `script.*` in `<jar dir>/.dlqq/settings/<workspace hash>/settings.properties`.
 A script path can only be set through the matching `dlqq_set_*_script` (**all resource HIGH, need user approval**); `dlqq_set_mcp_properties` / `dlqq_reset_mcp_properties` **reject protected keys before approval** (`script.*`, `permission.*`, `tool.policy.*`, `mcp.tools.*`). Running a configured script (`dlqq_build_project` / `dlqq_rebuild_project` / `dlqq_chip_*` / `dlqq_*erase_download` / `dlqq_run_project` / `dlqq_debug_project`, ...) is a **resource RISK operation and runs directly inside the workspace, without per-call approval**.

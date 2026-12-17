@@ -24,7 +24,7 @@
 
 ## 工具列表
 
-本MCP服务器当前注册 **144** 个工具（运行时可调用），另有 4 个源码屏蔽的工具定义，合计 148 条；完整风险等级与隐藏状态见[工具风险等级与隐藏状态](#工具风险等级与隐藏状态)。
+本 MCP 服务器当前注册 **145** 个工具，另有 3 个源码屏蔽的工具定义，合计 148 条。详见[工具风险等级与隐藏状态](#工具风险等级与隐藏状态)。
 > 说明：分组标题中的序号为历史遗留编号，实际工具数以各分组表格为准。
 
 产物 JAR 名为 **`dlqq_mcp_server.jar`**。
@@ -171,7 +171,7 @@ BLE 的 UI 已用 **Java Swing** 重写并并入控制台窗口；Python 仅保�
 
 > `dlqq_check_bluetooth_open`（检查蓝牙适配器是否开启）仍保留，属于系统信息工具。
 
-### MCP数据管理工具 (73-78)
+### MCP 数据管理与工作区工具
 
 | 工具名称 | 描述 |
 |---------|------|
@@ -183,7 +183,8 @@ BLE 的 UI 已用 **Java Swing** 重写并并入控制台窗口；Python 仅保�
 | `dlqq_workspace_set` | 设置工作区目录（相对路径的基准），不持久化 |
 | `dlqq_workspace_get` | 查看当前工作区、来源、修改权限与进程 CWD |
 | `dlqq_workspace_reset` | 回退到启动参数 `--workspace` 或进程 CWD |
-| `dlqq_workspace_permission_set` | 设置工作区文件修改权限（readonly/workspace/approval/full）并持久化到工作区配置 |
+| `dlqq_workspace_permission_get` | 查询当前工作区的资源权限与操作权限，支持 `chat` |
+| `dlqq_workspace_permission_set` | 设置资源权限或操作权限，任一项提升均需批准，降权无需批准 |
 | `dlqq_clear_mcp_data` | 清除MCP数据目录（.dlqq），包括日志、Python脚本等 |
 | `dlqq_clear_mcp_cache` | 清除MCP缓存目录（.dlqq/cache），删除所有缓存文件和子目录 |
 | `dlqq_clear_mcp_log` | 清除MCP日志文件（.dlqq/log），保留目录结构 |
@@ -525,17 +526,11 @@ pause
 需要 Java 25+ 与 Maven。
 
 ```cmd
-REM 只构建，产物在 target\ 下
-script\build.bat
-
-REM 构建并复制到发布目录（推荐）
-script\build_and_copy.bat
-
-REM AI/MCP 构建：传入 -ai，自动无阻塞（不 pause）+ 热构建（保留旧库）
-.runtime\build.bat -ai
+REM Build and deploy without removing old dependencies or pausing
+script\build_jar\build.bat -ai
 ```
 
-- `.runtime\build.bat` 不带 `-ai`：先删除 `.runtime\libs\*.jar` 再复制，并在结束时 pause，**需先停止服务**（运行中的服务会锁定已加载的 jar）；
+- 手动运行 `script\build_jar\build.bat` 时，若省略 `-ai`，脚本会先清理旧依赖并在结束时暂停。**需先停止服务**。
 - 带 `-ai`：AI/自动化模式，跳过 pause 并保留旧库、只覆盖有变化的依赖，可在服务运行中构建；`dlqq_build_project` 调用脚本时会自动传入 `-ai`；旧版本 jar 会累积，建议定期停服执行一次默认清理构建。
 
 构建产物：
@@ -543,7 +538,14 @@ REM AI/MCP 构建：传入 -ai，自动无阻塞（不 pause）+ 热构建（保
 - `target\dlqq_mcp_server.jar`：thin jar，仅项目代码
 - `target\libs\`：运行时依赖
 
-`script\build_and_copy.bat` 会把两者同步到 `.runtime\`，`.runtime\` 即发布目录。版本号由 `pom.xml` 的 `<revision>` 控制，不再有 debug / release 之分。
+`script\build_jar\build.bat` 会把两者同步到发布目录 `.runtime\`。版本号由 `pom.xml` 的 `<revision>` 控制。
+
+构建完成后，可在 Java 子项目根目录运行以下两项回归检查。第一项验证并发日志创建、stdio 新旧协议和关闭输入后的进程退出。第二项只在 `127.0.0.1` 的临时端口验证 HTTP、会话、SSE 和请求头校验。两项均使用临时 JAR 副本。
+
+```cmd
+.runtime\java\bin\java.exe -cp "target\test-classes;target\classes;target\libs\*" com.donglouqiaoque.dlqqmcpserver.utils.StartupRegressionCheck
+.runtime\java\bin\java.exe -cp "target\test-classes;target\classes;target\libs\*" com.donglouqiaoque.dlqqmcpserver.utils.StartupRegressionCheck --http
+```
 
 也可以直接调用 Maven：
 
@@ -621,7 +623,20 @@ Inno Setup 采用宽松许可，允许随商业产品免费使用；其版权归
 
 本服务是标准 **MCP Server**（JSON-RPC 2.0），支持 **stdio**（默认）与 **Streamable HTTP** 两种传输，不绑定某个客户端，任何支持 MCP 的 Agent 工具都能接入。下面按常用客户端给出配置，**DeepSeek Harness 放在第一位**；①~⑦ 为 stdio 配置，⑧ 为各客户端的 HTTP 配置。
 
-> 示例中的 JAR 路径请替换为本机真实路径：Debug 包是 `debug\dlqq_mcp_server.jar`，Release 包是 `release\V1.0.0\jar\dlqq_mcp_server.jar`。
+> 请将示例中的 `<部署目录>` 替换为实际目录。项目内构建时使用 Java 子项目的 `.runtime\`。
+
+#### 协议版本与 Codex
+
+同一个 JAR 支持两种 MCP 请求方式，无需为每个客户端选择协议开关。
+
+| 客户端请求 | 服务端行为 |
+|---|---|
+| MCP `2026-07-28` | 每次请求在 `params._meta` 中提供 `io.modelcontextprotocol/protocolVersion` 和 `io.modelcontextprotocol/clientCapabilities`。客户端可以先调用 `server/discover`，也可直接调用 `tools/list` 或 `tools/call`。结果包含 `resultType: "complete"` 和 `_meta["io.modelcontextprotocol/serverInfo"]`。 |
+| MCP `2025-11-25`、`2025-06-18`、`2025-03-26`、`2024-11-05` | 通过 `initialize` 协商版本，再发 `notifications/initialized`。保留旧版结果结构、工具列表变更通知及 DSH 的 `dsh/*` 元数据。 |
+
+新版客户端请求未知版本时，服务端返回 `-32022` 和支持列表。缺少必填元数据或格式错误时返回 `-32602`。新版工具列表按工作区生成，`ttlMs` 为 `0`，`cacheScope` 为 `private`，未启用订阅推送。变更可见工具后请重新获取 `tools/list`。详见 [MCP 版本协商](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning)。
+
+在 Codex 的 stdio 设置中，启动命令填写 `<部署目录>\java\bin\java.exe`。参数分两行，第一行是 `-jar`，第二行是 `<部署目录>\dlqq_mcp_server.jar`。工作目录可填写项目根目录。更新 JAR 后重新连接该服务，确认工具列表中有 `dlqq_get_mcp_version` 和 `dlqq_workspace_get`。
 
 #### ① DeepSeek Harness (DSH)
 
@@ -927,9 +942,9 @@ java -jar dlqq_mcp_server.jar --transport http --port 49129 --path /mcp
 **协议说明**：
 - 客户端 `POST http://localhost:49129/mcp` 发送 JSON-RPC 请求，返回 JSON 响应
 - 通知（无 `id` 的请求）返回 `202 Accepted`
-- `GET /mcp` 返回服务健康状态（可用于探活）
-- `DELETE /mcp` 用于终止会话
-- 支持 CORS（`Access-Control-Allow-Origin: *`），可直接用浏览器/curl 调试
+- MCP `2026-07-28` 的 POST 需要 `MCP-Protocol-Version` 和 `Mcp-Method`。`tools/call`、`prompts/get` 和 `resources/read` 还需 `Mcp-Name`。头字段必须匹配正文，否则返回 HTTP 400 和 `-32020`。新请求不分配 `Mcp-Session-Id`。
+- 旧版 `initialize` 成功后分配 `Mcp-Session-Id`。旧版 `GET /mcp` 可探活，指定 `Accept: text/event-stream` 时打开 SSE。`DELETE /mcp` 终止旧版协议会话。携带新版协议头的 GET 和 DELETE 返回 405。
+- 服务端接受无 `Origin` 的原生客户端。浏览器来源仅允许 HTTP 或 HTTPS 的 `localhost`、`127.0.0.1`、`[::1]`，其他来源返回 403。HTTP 无内置鉴权，请限制网络访问。
 
 **验证**：
 
@@ -2239,7 +2254,7 @@ curl -X POST http://localhost:49129/mcp -H "Content-Type: application/json" \
 
 **刷新通道**：HTTP 模式下需要客户端已打开 SSE 长连接（`GET /mcp`，`Accept: text/event-stream`）才能立即刷新；没有 SSE 连接时修改仍然生效并持久化，客户端下次重连后生效。stdio 模式直接写 stdout。
 
-#### dlqq_workspace_set / dlqq_workspace_get / dlqq_workspace_reset / dlqq_workspace_permission_set（工作区目录与修改权限）
+#### 工作区目录与权限
 
 工作区是所有工具**相对路径的基准目录**。默认是服务进程启动时的工作目录（部署目录），可通过启动参数 `--workspace <dir>` 固定，也可运行期用工具切换。
 
@@ -2250,18 +2265,20 @@ curl -X POST http://localhost:49129/mcp -H "Content-Type: application/json" \
 | `dlqq_workspace_set` | 设置工作区目录（必须是已存在的绝对目录），立即生效，不持久化 | `path`：目录绝对路径 |
 | `dlqq_workspace_get` | 查看当前工作区、来源、启动参数、修改权限、权限配置文件与进程 CWD | 无 |
 | `dlqq_workspace_reset` | 回退到 `--workspace`（若指定）或进程 CWD，不修改权限配置 | 无 |
-| `dlqq_workspace_permission_set` | 设置工作区文件修改权限并持久化到工作区配置文件 | `mode`：`readonly` / `workspace` / `approval` / `full` |
+| `dlqq_workspace_permission_get` | 查询当前工作区的资源权限和操作权限，`chat` 下也可用 | 无 |
+| `dlqq_workspace_permission_set` | 设置当前工作区权限，`chat` 下也可用 | `resource_mode`、`operation_mode` 至少提供一项 |
 
-**修改权限**：持久化在 `<jar 同级>/.dlqq/settings/<工作区hash>/settings.properties`（键 `permission.resource.level`），切换工作区时会自动重新加载：
+`dlqq_workspace_permission_get` 只返回 `resource_mode` 和 `operation_mode`，不显示目录、会话或配置路径。
+这两项权限保存在 `<jar 同级>/.dlqq/settings/<工作区hash>/settings.properties`，同一工作区的各会话共享。
 
-| 模式 | 含义 | 行为 |
-|------|------|------|
-| `readonly` | 只读模式（默认） | 禁止任何文件修改（创建/写入/追加/删除/移动/重命名/批量替换/BOM/图片输出/压缩输出等），读取不受限 |
-| `workspace` | 工作区修改 | 只允许修改工作区内的文件，工作区外直接拒绝 |
-| `approval` | 工作区外审批 | 工作区内直接修改；工作区外弹确认框，用户确认后才执行（与旧行为一致） |
-| `full` | 完全权限 | 允许修改任意位置的文件，不再弹“项目目录外”确认框；命令执行与删除文件/目录的二次确认弹窗也跳过 |
+| 参数 | 从低到高的可选值 | 配置键 |
+|------|------------------|--------|
+| `resource_mode` | `chat` < `readonly` < `workspace` < `approval` < `highrisk` < `full` | `permission.resource.level` |
+| `operation_mode` | `chat` < `readonly` < `approval` < `highrisk` < `full` | `permission.operation.level` |
 
-**优先级**：启动参数 `--workspace`（启动时） > 运行期 `dlqq_workspace_set` > 进程 CWD；权限则始终以当前工作区的配置文件为准（文件不存在时为 `readonly`）。
+新工作区两项均默认为 `readonly`。调用 `dlqq_workspace_permission_set` 时省略的项保持原值。
+例如，传入 `{"resource_mode":"chat"}` 可直接将资源权限降为对话模式。从 `chat` 恢复到 `readonly`
+时传入 `{"resource_mode":"readonly"}`，需要用户批准。任一项提升都需要批准，拒绝或超时不会更改任一项。
 
 **影响范围**：文件/目录/搜索/二进制/BOM/压缩/Office/图片/截图/对话框/命令执行等工具的相对路径，脚本执行的工作目录（`ProcessBuilder.directory`），BLE 脚本目录，以及 `.aiignore/.aiwriterules/.aireadrules` 的基准目录。
 
@@ -2952,13 +2969,14 @@ UTF-1 / UTF-EBCDIC / SCSU / BOCU-1 已废弃或不属于 Unicode 标准编码，
 | `permission.operation.level` | **操作权限**：鼠标、键盘、屏幕、串口、BLE、WiFi、USB 等外设操作 |
 | `tool.policy.<工具名>` | 逐个工具的覆盖（allow / approve / deny），优先于风险等级判断 |
 
-**资源权限**默认 `readonly`（只读模式：允许读取文件与列举目录，禁止任何修改、执行与删除），可选值：
+**资源权限**默认为 `readonly`。从低到高依次为
 `chat` < `readonly` < `workspace` < `approval` < `highrisk` < `full`。
-`chat` 是更严格的等级（**仅允许联网工具与时间查询** `dlqq_deepseek_web_search` /
-`dlqq_deepseek_web_fetch` / `dlqq_get_current_time`，其余工具一律禁止调用——包括读取文件、搜索、
-列目录等无危工具），需显式降权才会进入。
 
-**操作权限**默认 `readonly`（只读模式：禁止任何外设操作），可选值：
+在 `chat` 下可以调用联网工具 `dlqq_deepseek_web_search`、`dlqq_deepseek_web_fetch` 和时间查询工具 `dlqq_get_current_time`。
+也可用 `dlqq_workspace_permission_get` 查询当前权限，用 `dlqq_workspace_permission_set` 申请变更。
+读取文件、搜索、列目录和查询工作区详情（`dlqq_workspace_get`）仍然受限。
+
+**操作权限**默认为 `readonly`。从低到高依次为
 `chat` < `readonly` < `approval` < `highrisk` < `full`。
 
 - 新工作区（含进程 CWD、`default_workspace`）首次使用即写入默认 `readonly`，可直接读取，需要修改时用权限工具提权；
@@ -2976,8 +2994,9 @@ UTF-1 / UTF-EBCDIC / SCSU / BOCU-1 已废弃或不属于 Unicode 标准编码，
 
 ### 权限提升
 
-- 降权/同级：直接执行，不弹窗口；
-- 提权：弹"权限提权审批"窗口，带倒计时，超时自动取消。
+- 降权或保持原级别无需批准。未传入的权限保持不变。
+- 只要有一项提升，即使另一项同时降低，也须由用户批准整次变更。拒绝或超时均不写入。
+- 批准前若工作区或其权限已变更，本次设置会失败。请重新查询后再申请。
 
 ### 工具超时
 
@@ -3023,11 +3042,10 @@ UTF-1 / UTF-EBCDIC / SCSU / BOCU-1 已废弃或不属于 Unicode 标准编码，
 - **启动失败**：`.dlqq` 或 `default_workspace` 无法创建/不可写时直接启动失败（弹窗 + stderr + 退出码），
   不回退用户目录；
 - **隐藏属性**：`.dlqq` 创建后自动设置为 Windows 隐藏属性（dos:hidden），部署目录里默认看不到该运行时目录；
-- **日志**：每次进程启动新建一个文件，文件名启动时间**精确到毫秒**（`yyyy-MM-dd_HH-mm-ss-SSS`），logger 与 stderr 合并写入；万一仍同名冲突再追加 `-2`/`-3`；
+- **日志**。进程启动时按毫秒时间戳 `yyyy-MM-dd_HH-mm-ss-SSS` 原子创建日志，合并写入 logger 和 stderr。并发重名时依次尝试 `-2`、`-3` 等后缀。其他创建错误保留具体异常信息。
 - **清理工具**：`dlqq_clear_mcp_cache` 支持 `workspace`/`all` 参数；`dlqq_clear_mcp_data` 只清
   cache/data/log，**不删除 settings**（权限配置受保护）；
-- **协议探测**：支持 MCP 2026-07-28+ 客户端的 `server/discover` 探测（声明兼容 2025 系协议版本），
-  客户端据此回落传统 initialize 握手，不回退也不会因探测失败杀进程重连；
+- **协议兼容**。`2026-07-28` 支持 `server/discover` 和逐请求元数据，旧版继续通过 `initialize` 握手。stdio 输入关闭时，进程处理完队列中的请求后退出。联网工具在首次执行时初始化 HTTP 客户端。
 - **JAR 替换监视（变相热加载）**：服务运行中每 **2 秒**检查磁盘上的 `dlqq_mcp_server.jar`：
   ① 比对内存中编译期常量 `BuildInfo.BUILD_TIME` 与 JAR 清单 `Build-Time`（构建版本是否一致）；
   ② 兜底比对 JAR 修改时间/大小。任一变化即视为已被重新构建/覆盖：**记录英文日志、弹出置顶提示窗，
@@ -3139,7 +3157,7 @@ DSH 官方 `@deepseek-ai/dsh-mcp-client` 不发送 `_meta`，所有对话共享�
 
 ### 标准更新流程（换 JAR 必须重启）
 
-1. 构建新 JAR（`script\build_and_copy.bat`），记录 `BuildInfo.BUILD_TIME`；
+1. 构建新 JAR（`script\build_jar\build.bat -ai`），记录 `BuildInfo.BUILD_TIME`。
 2. **停掉旧 HTTP 服务**，确认端口释放（`netstat` 无 LISTENING）；
 3. 复制新 JAR 覆盖部署目录；
 4. 重启 HTTP 服务（`start-http.bat`）；
@@ -3205,7 +3223,7 @@ DSH 官方 `@deepseek-ai/dsh-mcp-client` 不发送 `_meta`，所有对话共享�
 
 | AI 权限等级 | 无危工具 | 风险工具 | 高危工具 |
 |---|---|---|---|
-| 对话模式 | 仅联网与时间工具可用，其余禁止执行 | 禁止执行 | 禁止执行 |
+| 对话模式 | 允许联网、时间查询和工作区权限查询 | 禁止执行 | 权限变更及工作区切换、重置按各自审批规则执行 |
 | 只读模式（默认） | 允许执行 | 禁止执行 | 禁止执行 |
 | 工作区内修改 | 允许执行 | 工作区内允许，工作区外禁止 | 禁止执行 |
 | 工作区外需要批准 | 允许执行 | 工作区内允许，工作区外需要批准 | 工作区内外均需要批准 |
@@ -3432,13 +3450,14 @@ DSH 官方 `@deepseek-ai/dsh-mcp-client` 不发送 `_meta`，所有对话共享�
 | dlqq_get_tool_list | 无危 | 无危 | 完全访问 |
 | dlqq_get_tools_env | 无危 | 无危 | 完全访问 |
 
-#### 4.16 工作区（5）
+#### 4.16 工作区（6）
 
 | 工具名称 | 资源风险 | 外设风险 | 默认隐藏状态 |
 |---|---|---|---|
 | dlqq_workspace_set | 高危 | 无危 | 完全访问 |
 | dlqq_workspace_get | 无危 | 无危 | 完全访问 |
 | dlqq_workspace_reset | 高危 | 无危 | 完全访问 |
+| dlqq_workspace_permission_get | 无危 | 无危 | 完全访问 |
 | dlqq_workspace_permission_set | 高危 | 无危 | 完全访问 |
 | dlqq_get_cwd_path | 无危 | 无危 | 完全访问 |
 

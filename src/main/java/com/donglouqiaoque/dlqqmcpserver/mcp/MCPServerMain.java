@@ -50,12 +50,12 @@ public class MCPServerMain {
     /**
      * 初始化日志文件与 stderr 重定向：统一写到
      * {@code <部署目录>/.dlqq/log/<transport>/<启动时间>.log}。
-     * 同一秒多次启动时由 {@link RuntimeDirs#createLogFile(String)} 追加 -2、-3 后缀。
+     * 同一毫秒多次启动时由 {@link RuntimeDirs#createLogFile(String)} 追加 -2、-3 后缀。
      */
     private static void initLogging() {
+        String transportName = httpMode ? "http" : "stdio";
+        Path logFile = RuntimeDirs.createLogFile(transportName);
         try {
-            String transportName = httpMode ? "http" : "stdio";
-            Path logFile = RuntimeDirs.createLogFile(transportName);
             System.setProperty("org.slf4j.simpleLogger.logFile", logFile.toAbsolutePath().toString());
             // 设置为追加模式
             System.setProperty("org.slf4j.simpleLogger.append", "true");
@@ -63,9 +63,8 @@ public class MCPServerMain {
             PrintStream stderrStream = new PrintStream(
                     new FileOutputStream(logFile.toFile(), true), true, "UTF-8");
             System.setErr(stderrStream);
-        } catch (Exception e) {
-            // 日志文件创建失败由 RuntimeDirs 处理为启动失败；这里只兜底保留默认 stderr
-            System.err.println("[MCPServerMain] initLogging failed: " + e.getMessage());
+        } catch (IOException e) {
+            RuntimeDirs.failStartup("打开日志文件失败：" + logFile, e);
         }
     }
 
@@ -173,6 +172,7 @@ public class MCPServerMain {
         // 记录 JAR 基线：运行中若 JAR 被替换（构建/覆盖），健康检查会主动退出，避免客户端请求超时
         recordJarBaseline();
         
+        boolean stdioClosed = false;
         try {
             startServer();
 
@@ -188,6 +188,10 @@ public class MCPServerMain {
             startJarVersionWatcher();
             // 主线程保持运行
             while (isRunning) {
+                if (!httpMode && !transport.isRunning()) {
+                    stdioClosed = true;
+                    break;
+                }
                 Thread.sleep(1000);
             }
             
@@ -199,6 +203,10 @@ public class MCPServerMain {
             isRunning = false;
         } finally {
             cleanup();
+        }
+        if (stdioClosed) {
+            // 托盘和 Swing 线程不应在启动本进程的客户端退出后保留 JVM。
+            System.exit(0);
         }
     }
     

@@ -62,10 +62,18 @@ public final class WebTools {
 
     private static final Gson GSON = new Gson();
 
-    private static final HttpClient HTTP_CLIENT = HttpClient.newBuilder()
-            .connectTimeout(Duration.ofSeconds(15))
-            .followRedirects(HttpClient.Redirect.NEVER)
-            .build();
+    private static HttpClient client;
+
+    /** 只在真正执行联网工具时初始化网络，受限环境仍可完成 stdio 握手和本地工具调用。 */
+    private static synchronized HttpClient httpClient() {
+        if (client == null) {
+            client = HttpClient.newBuilder()
+                    .connectTimeout(Duration.ofSeconds(15))
+                    .followRedirects(HttpClient.Redirect.NEVER)
+                    .build();
+        }
+        return client;
+    }
 
     private WebTools() {
     }
@@ -299,7 +307,7 @@ public final class WebTools {
                         .POST(HttpRequest.BodyPublishers.ofString(requestBody, StandardCharsets.UTF_8))
                         .build();
 
-                HttpResponse<String> response = HTTP_CLIENT.send(request,
+                HttpResponse<String> response = httpClient().send(request,
                         HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
                 long cost = System.currentTimeMillis() - start;
                 int status = response.statusCode();

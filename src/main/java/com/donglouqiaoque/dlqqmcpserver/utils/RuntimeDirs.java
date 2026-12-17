@@ -5,6 +5,7 @@ import javax.swing.SwingUtilities;
 import java.awt.GraphicsEnvironment;
 import java.io.IOException;
 import java.net.URL;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -100,25 +101,31 @@ public final class RuntimeDirs {
         } catch (IOException e) {
             failStartup("创建日志目录失败：" + dir, e);
         }
-        String baseName = LocalDateTime.now().format(LOG_TIME_FORMAT);
-        Path file = dir.resolve(baseName + ".log");
-        int suffix = 2;
-        while (Files.exists(file)) {
-            file = dir.resolve(baseName + "-" + suffix + ".log");
-            suffix++;
-        }
         try {
-            Files.createFile(file);
+            currentLogFile = createUniqueLogFile(dir, LocalDateTime.now());
         } catch (IOException e) {
-            failStartup("创建日志文件失败：" + file, e);
+            failStartup("创建日志文件失败，日志目录为 " + dir, e);
         }
-        currentLogFile = file;
-        return file;
+        return currentLogFile;
+    }
+
+    /** 多个 JVM 可能在同一毫秒启动。直接原子创建，只有文件名已被占用时才重试。 */
+    static Path createUniqueLogFile(Path dir, LocalDateTime startTime) throws IOException {
+        String baseName = startTime.format(LOG_TIME_FORMAT);
+        for (int suffix = 1; ; suffix++) {
+            String name = suffix == 1 ? baseName : baseName + "-" + suffix;
+            try {
+                return Files.createFile(dir.resolve(name + ".log"));
+            } catch (FileAlreadyExistsException collision) {
+                // 保留已有日志，尝试下一个序号。
+            }
+        }
     }
 
     /** 启动失败：输出 stderr、弹窗提示，并抛出终止启动的异常。 */
     public static void failStartup(String summary, Throwable cause) {
-        String detail = cause == null || cause.getMessage() == null ? "" : "：" + cause.getMessage();
+        String detail = cause == null ? "" : "\n" + cause.getClass().getSimpleName()
+                + (cause.getMessage() == null ? "" : "：" + cause.getMessage());
         String message = summary + detail;
         System.err.println("[RuntimeDirs] 启动失败: " + message);
         if (cause != null) {
@@ -211,9 +218,9 @@ public final class RuntimeDirs {
 
     /** 真实写一个探针文件再删除，确认目录可写（Windows ACL 下 Files.isWritable 不可靠）。 */
     private static void ensureWritable(Path dir) throws IOException {
-        Path probe = dir.resolve(WRITE_PROBE_PREFIX + System.nanoTime());
+        Path probe = Files.createTempFile(dir, WRITE_PROBE_PREFIX, ".tmp");
         try {
-            Files.writeString(probe, "probe", StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
+            Files.writeString(probe, "probe", StandardOpenOption.WRITE);
         } finally {
             Files.deleteIfExists(probe);
         }
@@ -255,7 +262,7 @@ public final class RuntimeDirs {
         try {
             SwingUtilities.invokeAndWait(() -> JOptionPane.showMessageDialog(null,
                     "dlqq-mcp-server 启动失败：\n\n" + message
-                            + "\n\n请检查部署目录（jar 所在目录）的写权限后重试。",
+                            + "\n\n请根据上方错误检查路径、可用空间和访问权限后重试。",
                     "dlqq-mcp-server 启动失败", JOptionPane.ERROR_MESSAGE));
         } catch (Exception e) {
             System.err.println("[RuntimeDirs] 无法显示启动失败弹窗: " + e.getMessage());

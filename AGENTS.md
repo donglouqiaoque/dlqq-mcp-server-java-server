@@ -8,15 +8,15 @@
 
 1. **语言与构建**：Java 25 + Maven。
 2. **工程定位**：面向各类 AI Agent 客户端（DeepSeek Harness、Qwen Code、Claude Code、Cursor、Cline 等）的 MCP 服务器（stdio 传输、JSON-RPC 2.0），入口 `com.donglouqiaoque.dlqqmcpserver.mcp.MCPServerMain`。
-3. **脚本位置**：构建脚本放 `script\`（`build.bat`、`build_and_copy.bat`）；运行时与启动脚本放 `.runtime\`（`make_python_env.bat`、`make_python_env.py`、`start-http.bat`）；临时脚本放 `.ai_res\`（约定见 `AIRES.md`）。不要把 `.bat/.ps1/.sh` 放在这三处之外。
+3. **脚本位置**：构建脚本放 `script\`（JAR 入口为 `build_jar\build.bat`）；运行时与启动脚本放 `.runtime\`（`make_python_env.bat`、`make_python_env.py`、`start-http.bat`）；临时脚本放 `.ai_res\`（约定见 `AIRES.md`）。不要把 `.bat/.ps1/.sh` 放在这三处之外。
 4. **.bat 必须使用英文**：`.bat` 文件**只能出现英文/ASCII 字符，不得出现任何中文**（注释、`echo`、提示语、变量说明一律用英文）。
    原因：cmd 默认代码页（GBK/936）与 UTF-8 混用会导致中文乱码，甚至影响批处理解析。
 5. **产物命名**：JAR 固定名为 **`dlqq_mcp_server.jar`**。
 6. **改完代码必须构建**：每次修改代码后都要重新打包，并按下面的规则替换发布目录里的 JAR。
-7. **产物统一输出**：JAR 固定名为 `dlqq_mcp_server.jar`，构建后由 `build_and_copy.bat` 同步到 `.runtime\`。
+7. **产物统一输出**：JAR 固定名为 `dlqq_mcp_server.jar`，构建后由 `script\build_jar\build.bat` 同步到 `.runtime\`。
 8. **发行包手动管理**：`.release\` 仅用于用户手动存放压缩后的发布包，不写脚本处理。
 9. **工具变更要同步文档**：增删或修改 MCP 工具后，必须同步更新 [README.md](README.md) 与本文的工具速查。
-10. **诊断日志**：`StdioTransport`、`McpServer`、`MCPServerMain` 有详细连接诊断日志，统一输出到 `<jar 同级>/.dlqq/log/<stdio|http>/<启动时间>.log`（每次启动新建一个文件，文件名时间**精确到毫秒** `yyyy-MM-dd_HH-mm-ss-SSS`，logger 与 stderr 合并写入）。
+10. **诊断日志**：每次启动在 `<jar 同级>/.dlqq/log/<stdio|http>/<启动时间>.log` 原子创建独立文件，合并写入连接诊断日志与 stderr。时间格式为 `yyyy-MM-dd_HH-mm-ss-SSS`，仅同名冲突时依次尝试 `-2`、`-3` 等后缀。
 11. **临时文件位置**：临时文件/中间产物**禁止放 C 盘系统临时目录**，统一放工程根目录下的本地临时工作目录（约定见 `AIRES.md`），按类型分子目录，用完自行清理。
 12. **禁止用脚本批量修改代码**：不允许用 PowerShell / Python / sed / awk 等脚本对源码做批量查找替换或自动改写。所有代码修改必须逐个文件、逐个位置人工确认后用编辑工具完成；确需大范围调整时，先列出清单交由用户确认，再逐项修改。
 13. **禁止使用任何 git 命令（写提交信息前的只读检查除外）**：包括但不限于 `git status`、`git diff`、`git log`、`git checkout/restore/reset`、`git add/commit/push/pull/stash` 等。版本管理由用户本人操作，AI 一律不得执行任何 git 命令（读取与回滚都不允许）。**唯一例外**：用户要求写 git 提交信息时，必须先执行一次只读 git 命令（`git status --short --untracked-files=all`、`git diff --stat`、`git diff --name-status` 等）读取当前差异后再撰写，见规则 29；该例外不允许任何写操作或回滚。
@@ -148,9 +148,8 @@ java -jar dlqq_mcp_server.jar --transport http --port 49129 --path /mcp
 
 | 脚本 | 作用 | 输出 |
 |------|------|------|
-| `script\build.bat` | 仅构建：`mvn clean package -DskipTests` | `target\dlqq_mcp_server.jar`（thin jar）与 `target\libs\` |
-| `script\build_and_copy.bat` | 构建并同步到 `.runtime\` | `.runtime\dlqq_mcp_server.jar`、`.runtime\libs\` |
-| `.runtime\build.bat` | 开发期构建：`[-ai]`；不带 `-ai` 时先删除 `.runtime\libs` 旧 jar（需停服）并在结束时 pause，带 `-ai` 时自动无阻塞 + 热构建，可在服务运行中构建 | `.runtime\dlqq_mcp_server.jar`、`.runtime\libs\` |
+| `mvn clean package -DskipTests` | 仅构建 | `target\dlqq_mcp_server.jar`（thin jar）与 `target\libs\` |
+| `script\build_jar\build.bat -ai` | 构建并同步，保留旧依赖，跳过暂停。手动省略 `-ai` 会清理旧依赖，需先停服 | `.runtime\dlqq_mcp_server.jar`、`.runtime\libs\` |
 | `.runtime\make_python_env.bat` | 一键重建项目 Python 环境并安装 bleak / ttkbootstrap / pillow | `.runtime\python\`（约 81 MB） |
 | `.runtime\start-http.bat` | 双击启动 HTTP 服务（用 `java\`、`libs\` 与同目录 jar，启动前询问工作区） | 常驻 HTTP 服务 |
 | `.runtime\install_dlqq_mcp_dsh_client.bat` | 自动安装 DSH 客户端插件 `dlqq-mcp-client`：优先从 Gitee 下载，失败回退 GitHub；安装依赖、注册到 DSH profile（`link:` 依赖 + bundle + 启用补丁） | `%USERPROFILE%\.dsh\plugins\dlqq-mcp-client`，DSH profile 配置更新 |
@@ -185,8 +184,7 @@ java -jar dlqq_mcp_server.jar --transport http --port 49129 --path /mcp
 用法：
 
 ```cmd
-script\build.bat
-script\build_and_copy.bat
+script\build_jar\build.bat -ai
 ```
 
 改版本号只需编辑 `pom.xml` 的 `<revision>`。
@@ -228,12 +226,13 @@ src/main/resources/
 会话首次收到请求时，可用 `_meta` 中的会话工作区（默认键 `dsh/workspace`，值为绝对目录）初始化
 该会话的工作区；路径非法/不存在/位于 `.dlqq` 下时静默回退到默认工作区。
 
-权限与超时：`permission.resource.level`（资源权限，默认 **readonly 只读模式**：允许读取与列举，
-禁止任何修改、执行与删除）与 `permission.operation.level`（操作权限，默认 **readonly**）两套配置。
-更严格的 `chat` 等级仅允许联网工具 `dlqq_deepseek_web_search` / `dlqq_deepseek_web_fetch`
-与时间查询 `dlqq_get_current_time`，其余工具一律禁止——包括读取文件、搜索、列目录等无危工具。
-新工作区首次使用即写入 readonly，需要修改时再用权限工具提权；同一工作区多会话共用一份 settings。
-权限只能通过 `dlqq_workspace_permission_set` 修改（降权直行、提权弹带倒计时审批；`dlqq_set_mcp_properties` / `dlqq_reset_mcp_properties` 对 `permission.*`、`script.*`、`tool.policy.*`、`mcp.tools.*` 等保护属性直接拒绝且不进入审批）。
+工作区的资源权限 `permission.resource.level` 与操作权限 `permission.operation.level` 均默认为 `readonly`。
+同一工作区的各会话共用一份配置。资源权限为 `chat` 时仍允许联网工具 `dlqq_deepseek_web_search`、`dlqq_deepseek_web_fetch`
+和时间查询 `dlqq_get_current_time`。文件读取、搜索、列目录与 `dlqq_workspace_get` 仍然受限。
+- `dlqq_workspace_permission_get` 无需参数，在 `chat` 下也能查询 `resource_mode` 和 `operation_mode`。
+- `dlqq_workspace_permission_set` 在 `chat` 下也可调用。至少传入一项，未传入的保持不变。降权或同级无需批准。
+  只要有一项提升，整次变更就需要用户批准。拒绝、超时或审批期间工作区及其权限发生变化时，本次请求不写入。
+- `dlqq_set_mcp_properties` / `dlqq_reset_mcp_properties` 直接拒绝 `permission.*`、`script.*`、`tool.policy.*`、`mcp.tools.*` 等保护属性。
 工作区切换始终需要审批，设置失败保持当前工作区；同工作区直接返回。工具总超时=审批+运行，默认 50 秒，
 可由 `_meta["dlqq/toolTimeoutSeconds"]` 或参数 `tool_timeout_seconds` 指定；**构建/烧录类脚本工具
 （`dlqq_build_project`、`dlqq_rebuild_project`、`dlqq_chip_erase`、`dlqq_chip_download`、`dlqq_erase_download`、
@@ -279,7 +278,10 @@ src/main/resources/
 `.dlqq` 与 `default_workspace` 创建/写入失败时直接启动失败（弹窗 + stderr + 退出码）；不再往工作区写 `.dlqq`。
 `.dlqq` 创建后自动设置为 Windows 隐藏属性（dos:hidden）。
 `.dlqq` 内仅两类内容对 AI 开放：当前工作区缓存目录内容（可读写）、`log/` 日志（仅白名单只读工具 `dlqq_read_file` / `dlqq_search_text_in_file` / `dlqq_search_text_in_dir` / `dlqq_search_file` / `dlqq_search_dir` / `dlqq_list_dir_files` / `dlqq_list_dir_tree` / `dlqq_read_bin_file` 可读，不可写）；其余（配置/数据/工作区映射）任何权限下都禁止读写；工作区不能位于 `.dlqq` 下。
-支持 MCP 2026-07-28+ 客户端的 `server/discover` 探测（返回兼容的 2025 系协议版本，客户端回落 initialize）；
+**协议兼容**。同一 JAR 同时处理 MCP `2026-07-28` 的逐请求元数据和旧版 `initialize` 握手（`2025-11-25`、`2025-06-18`、`2025-03-26`、`2024-11-05`）。
+新版可选 `server/discover`，也可直接请求工具。只根据保留的协议元数据识别新版，保留旧版 `dsh/*` 会话隔离。HTTP 仅旧版握手成功后分配协议会话。
+改动协议或启动逻辑后，按 README 的 `StartupRegressionCheck` 命令分别验证 stdio 与 HTTP。
+
 **JAR 替换监视（变相热加载）**：运行中每 **2 秒**比对内存 `BuildInfo.BUILD_TIME` 与 JAR 清单 `Build-Time`，
 不一致（或 JAR 修改时间/大小变化）即记录英文日志、弹出置顶提示窗，**拒绝新工具调用**；
 前台工具调用最多等待 **5 秒**（超时强制退出），**后台（no_wait）调用不等待、直接随进程结束**；
@@ -322,7 +324,7 @@ bleak 为 MIT 协议随包分发，不再提供安装/更新 BLE 依赖或重建
 
 ## 六、工具速查
 
-共 **144** 个工具，实现见 `mcp/tools/`，逐个参数说明见 [README.md](README.md)。
+共 **145** 个工具，实现见 `mcp/tools/`，逐个参数说明见 [README.md](README.md)。
 联网工具 2 个：`dlqq_deepseek_web_search` / `dlqq_deepseek_web_fetch`，走 DeepSeek Web Tools API（`web.*` 配置按工作区保存，只存 Key 的环境变量名）。
 项目构建/芯片/运行/调试类 13 个工具已全部恢复注册，统一为**资源风险**（配置好脚本后直接执行，无需每次审批）；
 脚本路径设置 13 个工具已全部恢复注册，统一为**资源高危**（每次设置脚本路径都需要用户审批）；
@@ -344,13 +346,13 @@ bleak 为 MIT 协议随包分发，不再提供安装/更新 BLE 依赖或重建
 | 图片 / Office | 3 | 图片转换、Office 读取与转换 |
 | 时间 / 计算器 | 4 | 时间 1 + 计算器 3 |
 | 命令执行与后台程序 | 18 | 命令 3 + cmd/powershell/pwsh 各 5 个后台管理（`dlqq_kill_*` 等新命名） |
-| MCP 数据/属性 | 13 | 版本/属性读写、工作区、清理数据/缓存/日志；工具管理仅保留 `dlqq_mcp_refresh_tools`（`set_tool_state`/reset/run 源码屏蔽） |
+| MCP 数据/属性 | 14 | 版本/属性读写、工作区、清理数据/缓存/日志；工具管理仅保留 `dlqq_mcp_refresh_tools`（`set_tool_state`/reset/run 源码屏蔽） |
 | 项目构建 / 脚本设置 | 26 | 执行类 13 个（`dlqq_build_project` 等，资源风险 R，配置后直接执行）+ 设置类 13 个（`dlqq_set_*_script`，资源高危 H，设置脚本需审批） |
 | 工具列表 / 环境 | 2 | `dlqq_get_tool_list`、`dlqq_get_tools_env` |
 
 **动态工具管理**：`dlqq_mcp_refresh_tools` 保持完全访问，仅推送 `notifications/tools/list_changed`；`dlqq_mcp_set_tool_state`（设置工具资源风险/外设风险/隐藏状态，含自身）**源码屏蔽但逻辑已完整实现**，`dlqq_mcp_reset_tools`、`dlqq_mcp_run_tools` 亦源码屏蔽。`mcp.tools.excluded` 配置仍存在，但当前没有已注册工具可修改它；HTTP 模式下刷新需要客户端已打开 SSE 长连接。
 
-**工作区**：`dlqq_workspace_set` / `dlqq_workspace_get` / `dlqq_workspace_reset` / `dlqq_workspace_permission_set` / `dlqq_get_cwd_path`；启动参数 `--workspace <dir>`。默认工作区 = 进程 CWD，CWD 不可用或需要回退时使用 `<jar 同级>/default_workspace`（CWD 不承担回退职责）。**工作区路径不持久化**。权限分两套配置：`permission.resource.level`（资源权限，新工作区默认 readonly）与 `permission.operation.level`（操作权限，默认 readonly）；其它配置（`script.*`、`response.max.size`、`mcp.tools.excluded` 等）持久化在 `<jar 同级>/.dlqq/settings/<工作区hash>/settings.properties`，切换工作区自动重载。所有工具的相对路径、脚本执行目录、AI 规则基准都基于工作区解析；缓存、数据、设置的最小单位都是工作区（不再区分会话），缓存位于 `<jar 同级>/.dlqq/cache/<工作区hash>/`，AI 只能读写该工作区缓存目录内的内容。
+**工作区**：`dlqq_workspace_set` / `dlqq_workspace_get` / `dlqq_workspace_reset` / `dlqq_workspace_permission_get` / `dlqq_workspace_permission_set` / `dlqq_get_cwd_path`；启动参数 `--workspace <dir>`。默认工作区 = 进程 CWD，CWD 不可用或需要回退时使用 `<jar 同级>/default_workspace`（CWD 不承担回退职责）。**工作区路径不持久化**。权限分两套配置：`permission.resource.level`（资源权限，新工作区默认 readonly）与 `permission.operation.level`（操作权限，默认 readonly）；其它配置（`script.*`、`response.max.size`、`mcp.tools.excluded` 等）持久化在 `<jar 同级>/.dlqq/settings/<工作区hash>/settings.properties`，切换工作区自动重载。所有工具的相对路径、脚本执行目录、AI 规则基准都基于工作区解析；缓存、数据、设置的最小单位都是工作区（不再区分会话），缓存位于 `<jar 同级>/.dlqq/cache/<工作区hash>/`，AI 只能读写该工作区缓存目录内的内容。
 
 **脚本工具规则**：`dlqq_build_project` / `dlqq_rebuild_project` / `dlqq_chip_*` / `dlqq_*erase_download` / `dlqq_run_project` / `dlqq_debug_project` 等**没有任何内置默认脚本路径**；未配置时直接报错“需要先配置工具路径”，并提示对应的 `dlqq_set_*_script`。配置写入 `<jar 同级>/.dlqq/settings/<工作区hash>/settings.properties` 的 `script.*` 项。
 设置脚本路径只能使用对应的 `dlqq_set_*_script`（**全部资源高危，需要用户审批**）；`dlqq_set_mcp_properties` / `dlqq_reset_mcp_properties` 对 `script.*`、`permission.*`、`tool.policy.*`、`mcp.tools.*` 等保护属性**直接拒绝，不进入审批**。执行已配置的脚本（`dlqq_build_project` / `dlqq_rebuild_project` / `dlqq_chip_*` / `dlqq_*erase_download` / `dlqq_run_project` / `dlqq_debug_project` 等）**属于资源风险操作**，工作区内可直接执行，无需每次审批。

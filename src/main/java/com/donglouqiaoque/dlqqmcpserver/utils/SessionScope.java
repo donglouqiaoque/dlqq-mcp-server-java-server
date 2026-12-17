@@ -16,7 +16,7 @@ import org.slf4j.LoggerFactory;
  * <p>会话标识由客户端通过 {@code params._meta[<metaKey>]} 提供（stdio 与 HTTP 通用）。
  * 没有会话标识的请求落到默认会话（进程级），保持与旧客户端兼容。</p>
  *
- * <p>每个会话持有独立的工作区根目录、来源与权限；请求线程通过 ThreadLocal
+ * <p>每个会话持有独立的工作区根目录与来源，权限由工作区共享。请求线程通过 ThreadLocal
  * 绑定当前会话。工作区默认取进程 CWD，不可用时回退兜底工作区
  * {@code <部署目录>/default_workspace}；每个工作区的配置存放在全局运行时目录
  * {@code <部署目录>/.dlqq/settings/<工作区hash>/settings.properties}。</p>
@@ -209,7 +209,7 @@ public final class SessionScope {
         session.root = target;
         session.source = source;
         session.ensuredRoot = null;
-        session.permission = loadPermission(target);
+        Workspace.ensureSettingsFileFor(target);
         logger.info("[SessionScope] Session workspace initialized: {} (source: {}, session: {})",
                 target, source, session.id);
     }
@@ -335,9 +335,9 @@ public final class SessionScope {
         return baseCliPath;
     }
 
-    /** 当前会话的资源权限。 */
+    /** 当前会话所用工作区的资源权限，同一工作区的其他会话也可以改变它。 */
     public static String currentPermission() {
-        return currentSession().permission;
+        return Workspace.getPermissionOf(currentRoot());
     }
 
     /** 当前会话工作区对应的目录 hash（用于全局 cache/settings 目录名）。 */
@@ -349,13 +349,13 @@ public final class SessionScope {
         return RuntimeDirs.getCacheRoot().resolve(currentWorkspaceHash());
     }
 
-    /** 修改当前会话的工作区根目录，并按新工作区重新加载权限。 */
+    /** 修改当前会话的工作区根目录，确保该工作区有权限配置。 */
     public static void setCurrentRoot(Path root, String source) {
         Session session = currentSession();
         session.root = root;
         session.source = source;
         session.ensuredRoot = null;
-        session.permission = loadPermission(root);
+        Workspace.ensureSettingsFileFor(root);
     }
 
     /** 把当前会话重置到启动默认工作区。 */
@@ -364,14 +364,8 @@ public final class SessionScope {
         session.root = baseRoot;
         session.source = baseSource;
         session.ensuredRoot = null;
-        session.permission = loadPermission(baseRoot);
+        Workspace.ensureSettingsFileFor(baseRoot);
     }
-
-    /** 设置当前会话的资源权限（调用方负责持久化）。 */
-    public static void setCurrentPermission(String permission) {
-        currentSession().permission = permission;
-    }
-
     /** 当前会话已确保过元数据的工作区路径（保留字段，兼容旧逻辑）。 */
     public static String currentEnsuredRoot() {
         return currentSession().ensuredRoot;
@@ -405,12 +399,13 @@ public final class SessionScope {
         List<SessionInfo> result = new ArrayList<>(SESSIONS.size());
         for (Map.Entry<String, Session> entry : SESSIONS.entrySet()) {
             Session session = entry.getValue();
+            Path root = session.root;
             result.add(new SessionInfo(
                     entry.getKey(),
-                    session.root,
+                    root,
                     session.source,
-                    session.permission,
-                    Workspace.getOperationPermissionOf(session.root),
+                    Workspace.getPermissionOf(root),
+                    Workspace.getOperationPermissionOf(root),
                     session.lastAccess));
         }
         result.sort((left, right) -> Long.compare(right.lastAccessMillis(), left.lastAccessMillis()));
@@ -432,7 +427,7 @@ public final class SessionScope {
         session.root = workspace.toAbsolutePath().normalize();
         session.source = "server console";
         session.ensuredRoot = null;
-        session.permission = loadPermission(session.root);
+        Workspace.ensureSettingsFileFor(session.root);
         logger.info("[SessionScope] Console set workspace for session {}: {}", sessionId, session.root);
         return true;
     }
@@ -450,7 +445,6 @@ public final class SessionScope {
             return false;
         }
         String normalized = Workspace.setPermissionFor(session.root, mode);
-        session.permission = normalized;
         logger.info("[SessionScope] Console set resource permission for session {}: {}", sessionId, normalized);
         return true;
     }
@@ -551,23 +545,11 @@ public final class SessionScope {
         Session session = new Session(sessionId);
         session.root = baseRoot;
         session.source = baseSource;
-        session.permission = loadPermission(baseRoot);
+        Workspace.ensureSettingsFileFor(baseRoot);
         session.lastAccess = System.currentTimeMillis();
         logger.info("[SessionScope] Session created: {} (workspace: {})", sessionId, session.root);
         return session;
     }
-
-    /** 读取工作区资源权限；配置不存在时创建默认 settings（只读）并按默认值返回。 */
-    private static String loadPermission(Path root) {
-        if (root == null) {
-            return Workspace.DEFAULT_PERMISSION;
-        }
-        Workspace.ensureSettingsFileFor(root);
-        String value = Workspace.readSettingsValue(Workspace.settingsFileOf(root), Workspace.PERMISSION_KEY);
-        String normalized = Workspace.normalizePermission(value);
-        return normalized == null ? Workspace.DEFAULT_PERMISSION : normalized;
-    }
-
     private static String normalizeSessionId(String sessionId) {
         if (isBlank(sessionId)) {
             return DEFAULT_SESSION_ID;
@@ -613,7 +595,6 @@ public final class SessionScope {
         private final String id;
         private volatile Path root;
         private volatile String source;
-        private volatile String permission;
         private volatile String ensuredRoot;
         private volatile long lastAccess;
         /** 是否已尝试应用客户端下发的会话工作区（每个会话只尝试一次）。 */

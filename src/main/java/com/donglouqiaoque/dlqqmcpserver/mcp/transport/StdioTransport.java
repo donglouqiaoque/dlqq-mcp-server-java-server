@@ -4,6 +4,8 @@ import com.donglouqiaoque.dlqqmcpserver.mcp.protocol.JsonRpcMessage;
 import com.donglouqiaoque.dlqqmcpserver.utils.SessionScope;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.google.gson.JsonObject;
+import com.google.gson.ToNumberPolicy;
 import com.google.gson.reflect.TypeToken;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -47,12 +49,15 @@ public class StdioTransport implements McpTransport {
     private final ExecutorService executor;
     private final AtomicBoolean running;
     private final BlockingQueue<String> messageQueue;
+    private volatile boolean inputClosed;
     private volatile boolean useContentLength = true;  // 是否使用Content-Length协议
+    private volatile boolean legacyNotifications;  // 仅已走旧版握手的 stdio 客户端接收主动通知
     private final Gson gson;  // Gson JSON解析器
 
     public StdioTransport() {
         // 初始化Gson解析器
         this.gson = new GsonBuilder()
+            .setObjectToNumberStrategy(ToNumberPolicy.LONG_OR_DOUBLE)  // 与 HTTP 一致，整数请求 ID 原样返回
             .setLenient()  // 宽松模式，允许不规范的JSON
             .create();
         // 强制使用UTF-8编码的输入输出流
@@ -109,6 +114,9 @@ public class StdioTransport implements McpTransport {
      */
     @Override
     public boolean notifyToolsListChanged() {
+        if (!legacyNotifications) {
+            return false;
+        }
         String notification = "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/tools/list_changed\"}";
         try {
             synchronized (outputStream) {
@@ -139,8 +147,7 @@ public class StdioTransport implements McpTransport {
     }
 
     /**
-     * 读取循环 - 按照MCP协议规范读取Content-Length分隔的消息
-     * 修复：增加重试机制，防止因临时EOF或IOException导致server断开
+     * 读取换行分隔的 JSON，兼容 Content-Length。保留对临时 IO 错误的重试。
      */
     private void readLoop() {
         logger.info("[StdioTransport.readLoop] ========== Read loop started ==========");
@@ -176,8 +183,10 @@ public class StdioTransport implements McpTransport {
                     if (messageCount % 10 == 0) {
                         logger.info("[StdioTransport.readLoop] Processed {} messages, total bytes received: {}", messageCount, bytesReadTotal);
                     }
+                } else if (inputClosed) {
+                    break;
                 } else {
-                    // EOF 或读取失败 - 可能是父进程暂时断开
+                    // 不完整的帧允许重试。
                     errorCount++;
                     logger.warn("[StdioTransport.readLoop] Read null (EOF?), error count {}/{}, available input: {}",
                             errorCount, MAX_ERROR_COUNT, inputStream.available());
@@ -209,6 +218,7 @@ public class StdioTransport implements McpTransport {
                 }
             }
         }
+        inputClosed = true;
         logger.info("[StdioTransport.readLoop] ========== Read loop exited, {} messages processed, {} bytes total ==========", messageCount, bytesReadTotal);
     }
 
@@ -218,8 +228,8 @@ public class StdioTransport implements McpTransport {
      * 使用同一个InputStream读取头部和正文，避免BufferedReader预读问题
      *
      * 支持两种模式：
-     * 1. 标准MCP模式：Content-Length头部 + 空行 + JSON正文
-     * 2. 兼容模式：直接发送JSON（某些客户端如Qwen）
+     * 1. MCP stdio：每行一条 JSON
+     * 2. 兼容模式：Content-Length 头部 + 空行 + JSON 正文
      */
     private String readMessage() throws IOException {
         debug("readMessage: 开始读取消息");
@@ -230,7 +240,7 @@ public class StdioTransport implements McpTransport {
         while (true) {
             b = inputStream.read();
             if (b == -1) {
-                debug("readMessage: 输入结束 (EOF)");
+                inputClosed = true;
                 return null;
             }
 
@@ -253,7 +263,7 @@ public class StdioTransport implements McpTransport {
             return readCompleteJson(firstLine);
         }
 
-        // 标准MCP模式：解析Content-Length头部
+        // 兼容 Content-Length 头部
         int contentLength = -1;
 
         // 第一行可能是Content-Length头
@@ -448,6 +458,10 @@ public class StdioTransport implements McpTransport {
                         logger.error("[StdioTransport.processLoop] Fatal error while processing message: {}", fatal.toString(), fatal);
                     }
                     processedCount++;
+                } else if (inputClosed && messageQueue.isEmpty()) {
+                    // 父进程关闭管道后先处理完已读取的请求，再让主线程清理并退出。
+                    running.set(false);
+                    break;
                 } else {
                     emptyPollCount++;
                     // 每10秒输出一次状态（如果队列为空）
@@ -571,7 +585,6 @@ public class StdioTransport implements McpTransport {
             }
             logger.info("[StdioTransport.processMessage] Parsed: id={}, method={}, isNotification={}",
                     request.getId(), request.getMethod(), request.isNotification());
-
             if (messageHandler != null) {
                 logger.info("[StdioTransport.processMessage] Calling messageHandler...");
                 try {
@@ -964,12 +977,12 @@ public class StdioTransport implements McpTransport {
         synchronized (outputStream) {
             try {
                 if (useContentLength) {
-                    // 标准MCP协议：使用Content-Length头部
+                    // 兼容使用 Content-Length 的客户端
                     byte[] header = ("Content-Length: " + jsonBytes.length + "\n\n").getBytes(StandardCharsets.UTF_8);
                     outputStream.write(header);
                     logger.info("[StdioTransport.sendResponse] Content-Length header written: {} bytes", header.length);
                 } else {
-                    // 兼容模式：直接发送JSON（Qwen等客户端）
+                    // MCP stdio 按行发送 JSON
                     logger.info("[StdioTransport.sendResponse] Using plain JSON mode (no Content-Length)");
                 }
 
@@ -980,6 +993,10 @@ public class StdioTransport implements McpTransport {
 
                 // 强制刷新输出流
                 outputStream.flush();
+                if (response.getResult() instanceof InitializeResult) {
+                    // 成功完成旧版握手后才允许推送。穿插的新版请求不影响该握手。
+                    legacyNotifications = true;
+                }
                 logger.info("[StdioTransport.sendResponse] Output stream flushed");
 
                 // 检查System.out是否出错
@@ -1042,6 +1059,8 @@ public class StdioTransport implements McpTransport {
     private String serializeValue(Object value) {
         if (value == null) {
             return "null";
+        } else if (value instanceof JsonObject object) {
+            return object.toString();
         } else if (value instanceof String) {
             return "\"" + escapeJson((String) value) + "\"";
         } else if (value instanceof Number || value instanceof Boolean) {

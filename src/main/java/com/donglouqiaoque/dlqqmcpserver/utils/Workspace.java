@@ -1,14 +1,21 @@
 package com.donglouqiaoque.dlqqmcpserver.utils;
 
 import java.io.IOException;
+import java.nio.channels.FileChannel;
+import java.nio.channels.FileLock;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.function.Consumer;
 
 /**
  * 工作区根目录与权限管理（会话级）。
@@ -19,7 +26,7 @@ import java.util.Map;
  *
  * <p>每个工作区的配置持久化在全局运行时目录：
  * {@code <部署目录>/.dlqq/settings/<工作区hash>/settings.properties}。
- * 新工作区首次使用时写入默认权限 {@code chat}（对话模式：禁止任何资源与外设操作）。</p>
+ * 新工作区首次使用时，资源权限和操作权限均默认为 {@code readonly}。</p>
  */
 public final class Workspace {
 
@@ -32,7 +39,7 @@ public final class Workspace {
     /** 工作区来源：兜底工作区 */
     public static final String SOURCE_DEFAULT = "default workspace";
 
-    /** 对话模式：禁止任何资源操作 */
+    /** 对话模式：禁止普通资源操作，允许查询和申请变更工作区权限。 */
     public static final String PERMISSION_CHAT = "chat";
     /** 只读模式：禁止修改任何文件 */
     public static final String PERMISSION_READONLY = "readonly";
@@ -124,6 +131,8 @@ public final class Workspace {
                 return "对话模式（chat）";
             case PERMISSION_READONLY:
                 return "只读模式（readonly）";
+            case "highrisk":
+                return "高危需批准（highrisk）";
             case PERMISSION_FULL:
                 return "完全权限（full）";
             case PERMISSION_APPROVAL:
@@ -149,21 +158,24 @@ public final class Workspace {
         return RuntimeDirs.getSettingsRoot().resolve(hash).resolve(SETTINGS_FILE_NAME);
     }
 
-    /**
-     * 确保指定工作区的 settings 文件存在；不存在时写入默认 chat 权限。
-     *
-     * @param root 工作区根目录
-     */
+    /** 首次使用工作区时，一次写入两项默认只读权限。 */
     public static void ensureSettingsFileFor(Path root) {
+        if (root == null) {
+            return;
+        }
         Path file = settingsFileOf(root);
         if (Files.isRegularFile(file)) {
             return;
         }
         try {
-            writeSettingsValue(file, PERMISSION_KEY, DEFAULT_PERMISSION);
-            writeSettingsValue(file, OPERATION_PERMISSION_KEY, DEFAULT_OPERATION_PERMISSION);
+            updateSettings(file, lines -> {
+                if (lines.isEmpty()) {
+                    putSetting(lines, PERMISSION_KEY, DEFAULT_PERMISSION);
+                    putSetting(lines, OPERATION_PERMISSION_KEY, DEFAULT_OPERATION_PERMISSION);
+                }
+            });
         } catch (IOException e) {
-            System.err.println("[Workspace] 创建默认配置失败: " + file + " (" + e.getMessage() + ")");
+            System.err.println("[Workspace] Failed to create default settings: " + file + " (" + e.getMessage() + ")");
         }
     }
 
@@ -251,14 +263,11 @@ public final class Workspace {
         } catch (IOException e) {
             throw new IllegalArgumentException("写入资源权限配置失败: " + e.getMessage());
         }
-        SessionScope.setCurrentPermission(normalized);
     }
 
-    /** 当前会话的操作权限：chat / readonly / approval / highrisk / full（缺省 chat）。 */
+    /** 当前工作区的操作权限，与权限策略使用相同的旧配置回退规则。 */
     public static String getOperationPermission() {
-        String value = getSettingValue(OPERATION_PERMISSION_KEY);
-        String normalized = normalizeOperationPermission(value);
-        return normalized == null ? DEFAULT_OPERATION_PERMISSION : normalized;
+        return getOperationPermissionOf(getRoot());
     }
 
     /** 操作权限的中文说明。 */
@@ -281,7 +290,7 @@ public final class Workspace {
      * 读取指定工作区配置的资源权限（用于工作区切换时的提权判断）。
      *
      * @param root 目标工作区根目录
-     * @return 资源权限；未配置时为默认值 chat
+     * @return 资源权限，未配置时为默认值 readonly
      */
     public static String getPermissionOf(Path root) {
         if (root == null) {
@@ -297,7 +306,7 @@ public final class Workspace {
      * 读取指定工作区配置的操作权限（控制台展示用）。
      *
      * @param root 工作区根目录
-     * @return 操作权限；未配置时为默认值 chat
+     * @return 操作权限，未配置时为默认值 readonly
      */
     public static String getOperationPermissionOf(Path root) {
         if (root == null) {
@@ -305,6 +314,9 @@ public final class Workspace {
         }
         Path settingsFile = settingsFileOf(root);
         String value = readSettingsValue(settingsFile, OPERATION_PERMISSION_KEY);
+        if (isBlank(value)) {
+            value = readSettingsValue(settingsFile, "permission.peripheral.level");
+        }
         String normalized = normalizeOperationPermission(value);
         return normalized == null ? DEFAULT_OPERATION_PERMISSION : normalized;
     }
@@ -371,19 +383,7 @@ public final class Workspace {
     }
 
     static String normalizeOperationPermission(String mode) {
-        if (mode == null) {
-            return null;
-        }
-        switch (mode.trim().toLowerCase()) {
-            case PERMISSION_CHAT:
-            case PERMISSION_READONLY:
-            case PERMISSION_APPROVAL:
-            case "highrisk":
-            case PERMISSION_FULL:
-                return mode.trim().toLowerCase();
-            default:
-                return null;
-        }
+        return normalizeMode(mode, OPERATION_MODES);
     }
 
 
@@ -462,46 +462,117 @@ public final class Workspace {
         writeSettingsValue(settingsFileOf(root), key, value);
     }
 
-    /**
-     * 按 UTF-8 行格式读取配置值；文件或键不存在时返回 null。
-     */
+    /** 一次查询或审批绑定同一工作区的两种权限。 */
+    public record Permissions(Path root, String resourceMode, String operationMode) {
+        public Permissions {
+            resourceMode = normalizePermission(resourceMode);
+            operationMode = normalizeOperationPermission(operationMode);
+            if (resourceMode == null) {
+                throw new IllegalArgumentException("resource_mode 可选值：chat / readonly / workspace / approval / highrisk / full");
+            }
+            if (operationMode == null) {
+                throw new IllegalArgumentException("operation_mode 可选值：chat / readonly / approval / highrisk / full");
+            }
+        }
+
+        public Permissions withModes(String resource, String operation) {
+            return new Permissions(root, resource == null ? resourceMode : resource,
+                    operation == null ? operationMode : operation);
+        }
+
+        public boolean raisesFrom(Permissions before) {
+            return RESOURCE_MODES.indexOf(resourceMode) > RESOURCE_MODES.indexOf(before.resourceMode)
+                    || OPERATION_MODES.indexOf(operationMode) > OPERATION_MODES.indexOf(before.operationMode);
+        }
+    }
+
+    /** 查询和提权判断均使用同一份最新配置。读取失败时不得用旧会话缓存代替。 */
+    public static Permissions currentPermissions() throws IOException {
+        Path root = getRoot();
+        return permissionsFrom(root, Files.readAllLines(settingsFileOf(root), StandardCharsets.UTF_8));
+    }
+
+    private static Permissions permissionsFrom(Path root, List<String> lines) {
+        String resource = settingValue(lines, PERMISSION_KEY);
+        String operation = settingValue(lines, OPERATION_PERMISSION_KEY);
+        if (isBlank(operation)) {
+            operation = settingValue(lines, "permission.peripheral.level");
+        }
+        return new Permissions(root, isBlank(resource) ? DEFAULT_PERMISSION : resource,
+                isBlank(operation) ? DEFAULT_OPERATION_PERMISSION : operation);
+    }
+
+    /** 审批期间不持锁。提交时复核工作区及两项原权限，避免将过期审批用于已变更的配置。 */
+    public static void applyPermissions(Permissions before, Permissions target) throws IOException {
+        Path root = before.root();
+        updateSettings(settingsFileOf(root), lines -> {
+            if (!root.equals(getRoot()) || !root.equals(target.root())
+                    || !before.equals(permissionsFrom(root, lines))) {
+                throw new IllegalArgumentException("工作区或权限已变更，请重新查询后再试");
+            }
+            if (!before.resourceMode().equals(target.resourceMode())) {
+                putSetting(lines, PERMISSION_KEY, target.resourceMode());
+            }
+            if (!before.operationMode().equals(target.operationMode())) {
+                putSetting(lines, OPERATION_PERMISSION_KEY, target.operationMode());
+            }
+        });
+    }
+
     static String readSettingsValue(Path settingsFile, String key) {
         if (!Files.isRegularFile(settingsFile)) {
             return null;
         }
         try {
-            for (String line : Files.readAllLines(settingsFile, StandardCharsets.UTF_8)) {
-                String trimmed = line.trim();
-                if (trimmed.startsWith(key)) {
-                    int equalIndex = trimmed.indexOf('=');
-                    if (equalIndex > 0 && trimmed.substring(0, equalIndex).trim().equals(key)) {
-                        return trimmed.substring(equalIndex + 1).trim();
-                    }
-                }
-            }
+            return settingValue(Files.readAllLines(settingsFile, StandardCharsets.UTF_8), key);
         } catch (IOException ignored) {
-            // 读取失败时按默认值处理
+            return null;
+        }
+    }
+
+    private static String settingValue(List<String> lines, String key) {
+        for (String line : lines) {
+            int eq = line.indexOf('=');
+            if (eq > 0 && line.substring(0, eq).trim().equals(key)) {
+                return line.substring(eq + 1).trim();
+            }
         }
         return null;
     }
 
-    /**
-     * 按 UTF-8 行格式写入/更新配置键，保留其它行与注释。
-     */
     static void writeSettingsValue(Path settingsFile, String key, String value) throws IOException {
-        Path parent = settingsFile.getParent();
-        if (parent != null) {
-            Files.createDirectories(parent);
+        updateSettings(settingsFile, lines -> putSetting(lines, key, value));
+    }
+
+    /** 多个服务进程可共用工作区。使用固定的锁文件，按一次完整变更替换配置，保留注释和无关项。 */
+    private static synchronized void updateSettings(Path file, Consumer<List<String>> change) throws IOException {
+        Path parent = Files.createDirectories(file.getParent());
+        Path lockFile = file.resolveSibling(file.getFileName() + ".lock");
+        try (FileChannel channel = FileChannel.open(lockFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+             FileLock lock = channel.lock()) {
+            List<String> lines = Files.notExists(file)
+                    ? new ArrayList<>() : new ArrayList<>(Files.readAllLines(file, StandardCharsets.UTF_8));
+            change.accept(lines);
+            Path temp = Files.createTempFile(parent, "settings-", ".tmp");
+            try {
+                Files.write(temp, lines, StandardCharsets.UTF_8);
+                try {
+                    Files.move(temp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+                } catch (AtomicMoveNotSupportedException unsupported) {
+                    Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING);
+                }
+            } finally {
+                Files.deleteIfExists(temp);
+            }
         }
-        List<String> lines = new ArrayList<>();
-        if (Files.isRegularFile(settingsFile)) {
-            lines.addAll(Files.readAllLines(settingsFile, StandardCharsets.UTF_8));
-        }
+    }
+
+    private static void putSetting(List<String> lines, String key, String value) {
         boolean replaced = false;
         for (int i = 0; i < lines.size(); i++) {
-            String trimmed = lines.get(i).trim();
-            int equalIndex = trimmed.indexOf('=');
-            if (equalIndex > 0 && trimmed.substring(0, equalIndex).trim().equals(key)) {
+            String line = lines.get(i);
+            int eq = line.indexOf('=');
+            if (eq > 0 && line.substring(0, eq).trim().equals(key)) {
                 lines.set(i, key + "=" + value);
                 replaced = true;
             }
@@ -509,25 +580,23 @@ public final class Workspace {
         if (!replaced) {
             lines.add(key + "=" + value);
         }
-        Files.write(settingsFile, lines, StandardCharsets.UTF_8);
     }
 
+    private static final List<String> RESOURCE_MODES = List.of(
+            PERMISSION_CHAT, PERMISSION_READONLY, PERMISSION_WORKSPACE, PERMISSION_APPROVAL, "highrisk", PERMISSION_FULL);
+    private static final List<String> OPERATION_MODES = List.of(
+            PERMISSION_CHAT, PERMISSION_READONLY, PERMISSION_APPROVAL, "highrisk", PERMISSION_FULL);
+
     static String normalizePermission(String mode) {
+        return normalizeMode(mode, RESOURCE_MODES);
+    }
+
+    private static String normalizeMode(String mode, List<String> modes) {
         if (mode == null) {
             return null;
         }
-        String value = mode.trim().toLowerCase();
-        switch (value) {
-            case PERMISSION_CHAT:
-            case PERMISSION_READONLY:
-            case PERMISSION_WORKSPACE:
-            case PERMISSION_APPROVAL:
-            case "highrisk":
-            case PERMISSION_FULL:
-                return value;
-            default:
-                return null;
-        }
+        String value = mode.trim().toLowerCase(Locale.ROOT);
+        return modes.contains(value) ? value : null;
     }
 
     /** 路径是否包含名为 .dlqq 的路径段。 */

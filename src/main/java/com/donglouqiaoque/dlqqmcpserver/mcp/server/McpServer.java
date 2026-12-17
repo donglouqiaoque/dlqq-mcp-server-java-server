@@ -5,6 +5,8 @@ import com.donglouqiaoque.dlqqmcpserver.mcp.policy.ToolApprovals;
 import com.donglouqiaoque.dlqqmcpserver.mcp.policy.ToolPolicy;
 import com.donglouqiaoque.dlqqmcpserver.mcp.policy.ToolTimeoutContext;
 import com.donglouqiaoque.dlqqmcpserver.mcp.protocol.JsonRpcMessage;
+import com.donglouqiaoque.dlqqmcpserver.mcp.protocol.McpProtocol;
+import com.donglouqiaoque.dlqqmcpserver.mcp.protocol.McpSchema;
 import com.donglouqiaoque.dlqqmcpserver.mcp.protocol.McpSchema.*;
 import com.donglouqiaoque.dlqqmcpserver.mcp.protocol.ToolResultException;
 import com.donglouqiaoque.dlqqmcpserver.mcp.tools.DialogTools;
@@ -39,16 +41,13 @@ public class McpServer {
     /** 当前进程的活动服务端实例（控制台修改工具可见性后推送 tools/list 变更）。 */
     private static volatile McpServer activeServer;
 
-    private final String serverName;
-    private final String serverVersion;
+    private final ServerInfo serverInfo;
     private final McpTransport transport;
     private final Map<String, ToolHandler> toolHandlers;
     private final Map<String, ResourceHandler> resourceHandlers;
     private final Map<String, PromptHandler> promptHandlers;
     private final Capabilities capabilities;
 
-    private boolean initialized = false;
-    private String clientProtocolVersion;
     private int toolsListRequestCount = 0;  // 记录tools/list请求次数
 
     /** 兜底通知默认延时（毫秒），可用 -Dmcp.listChanged.delay.ms 覆盖 */
@@ -73,8 +72,7 @@ public class McpServer {
     private volatile boolean draining = false;
 
     public McpServer(String serverName, String serverVersion, McpTransport transport) {
-        this.serverName = serverName;
-        this.serverVersion = serverVersion;
+        this.serverInfo = new ServerInfo(serverName, serverVersion);
         this.transport = transport;
         this.toolHandlers = new ConcurrentHashMap<>();
         this.resourceHandlers = new ConcurrentHashMap<>();
@@ -363,32 +361,43 @@ public class McpServer {
      */
     private void handleMessage(JsonRpcMessage.Request request) {
         String method = request.getMethod();
+        if (!"initialize".equals(method) && !McpProtocol.usesRequestMetadata(request)) {
+            onClientActivity(method);
+        }
+        // 无 id 的通知不执行请求类方法，也不发送响应。
+        if (request.isNotification()) {
+            if ("notifications/initialized".equals(method) || "initialized".equals(method)) {
+                logger.info("MCP server initialized, ready for requests");
+            }
+            return;
+        }
+        JsonRpcMessage.Response invalid = McpProtocol.validate(request);
+        if (invalid != null) {
+            try {
+                transport.sendResponse(invalid);
+            } catch (IOException e) {
+                logger.error("[McpServer] Failed to send protocol error", e);
+            }
+            return;
+        }
         // 会话绑定：单进程多会话隔离的统一入口（stdio / http 由传输层解析出 sessionId）；
         // 会话首次出现时同时应用客户端在 _meta 中下发的会话工作区目录
         String previousSession = SessionScope.enter(request.getSessionId(), request.getParams());
         try {
-            onClientActivity(method);
             logger.info("[McpServer.handleMessage] Received request: method={}, id={}, session={}, isNotification={}",
                     method, request.getId(), SessionScope.currentSessionId(), request.isNotification());
 
             try {
-                // 检查是否是通知（notification）- id为null
-                boolean isNotification = request.isNotification();
-
                 switch (method) {
                     case "server/discover":
-                        logger.info("[McpServer.handleMessage] Handling server/discover probe");
-                        handleDiscover(request);
+                        sendResponse(request, McpProtocol.discovery(capabilities));
                         break;
                     case "initialize":
                         logger.info("[McpServer.handleMessage] Handling initialize request");
                         handleInitialize(request);
                         break;
-                    case "initialized":
-                    case "notifications/initialized":
-                        // 客户端确认初始化完成 - 这是通知，不返回响应
-                        logger.info("[McpServer.handleMessage] Handling initialized notification");
-                        handleInitialized(request);
+                    case "ping":
+                        sendResponse(request, Map.of());
                         break;
                     case "tools/list":
                         logger.info("[McpServer.handleMessage] Handling tools/list request");
@@ -402,6 +411,9 @@ public class McpServer {
                         logger.info("[McpServer.handleMessage] Handling resources/list request");
                         handleResourcesList(request);
                         break;
+                    case "resources/templates/list":
+                        sendResponse(request, Map.of("resourceTemplates", List.of()));
+                        break;
                     case "prompts/list":
                         logger.info("[McpServer.handleMessage] Handling prompts/list request");
                         handlePromptsList(request);
@@ -411,25 +423,15 @@ public class McpServer {
                         handlePromptsGet(request);
                         break;
                     default:
-                        // 对于通知，不发送错误响应
-                        if (!isNotification) {
-                            logger.warn("[McpServer.handleMessage] Unknown method: {}", method);
-                            sendErrorResponse(request.getId(), JsonRpcMessage.ERROR_METHOD_NOT_FOUND,
-                                    "Unknown method: " + method);
-                        } else {
-                            logger.warn("[McpServer.handleMessage] Ignoring unknown notification: {}", method);
-                        }
+                        logger.warn("[McpServer.handleMessage] Unknown method: {}", method);
+                        sendErrorResponse(request.getId(), JsonRpcMessage.ERROR_METHOD_NOT_FOUND,
+                                "Unknown method: " + method);
                 }
             } catch (Throwable e) {
                 logger.error("[McpServer.handleMessage] Error handling request: method={}, error={}", method, e.getMessage(), e);
                 try {
-                    // 对于通知，不发送错误响应
-                    if (request.getId() != null) {
-                        sendErrorResponse(request.getId(), JsonRpcMessage.ERROR_INTERNAL_ERROR,
-                                "Internal error: " + e.getMessage());
-                    } else {
-                        logger.error("[McpServer.handleMessage] Error handling notification: {}", e.getMessage(), e);
-                    }
+                    sendErrorResponse(request.getId(), JsonRpcMessage.ERROR_INTERNAL_ERROR,
+                            "Internal error: " + e.getMessage());
                 } catch (IOException ioException) {
                     logger.error("[McpServer.handleMessage] Failed to send error response: {}", ioException.getMessage(), ioException);
                 }
@@ -442,65 +444,33 @@ public class McpServer {
     /**
      * 处理初始化请求
      */
-    @SuppressWarnings("unchecked")
     private void handleInitialize(JsonRpcMessage.Request request) throws IOException {
         Map<String, Object> params = request.getParams();
         logger.info("[McpServer.handleInitialize] Starting, params={}", params);
 
-        if (params == null) {
-            logger.error("[McpServer.handleInitialize] Missing params");
-            sendErrorResponse(request.getId(), JsonRpcMessage.ERROR_INVALID_PARAMS, "Missing params");
+        if (params == null || !(params.get("protocolVersion") instanceof String requested) || requested.isBlank()) {
+            sendErrorResponse(request.getId(), JsonRpcMessage.ERROR_INVALID_PARAMS, "Missing or invalid protocolVersion");
             return;
         }
 
-        this.clientProtocolVersion = (String) params.get("protocolVersion");
-        this.initialized = true;
-
-        logger.info("[McpServer.handleInitialize] Client protocol version: {}", this.clientProtocolVersion);
+        String version = McpProtocol.isLegacyVersion(requested) ? requested : McpSchema.LATEST_INITIALIZE_VERSION;
+        logger.info("[McpServer.handleInitialize] Client protocol version: {}", requested);
         logger.info("[McpServer.handleInitialize] Registered tools: {}", getEnabledToolCount());
         logger.info("[McpServer.handleInitialize] Registered resources: {}", resourceHandlers.size());
         logger.info("[McpServer.handleInitialize] Registered prompts: {}", promptHandlers.size());
 
-        // 构建初始化结果 - 使用客户端请求的协议版本
+        // 协商结果只属于本次请求，避免并发 HTTP 连接互相覆盖版本。
         InitializeResult result = new InitializeResult();
-        result.setProtocolVersion(this.clientProtocolVersion);
+        result.setProtocolVersion(version);
         result.setCapabilities(this.capabilities);
-        result.setServerInfo(new ServerInfo(serverName, serverVersion));
+        result.setServerInfo(serverInfo);
 
         logger.info("[McpServer.handleInitialize] Sending initialize response...");
         logger.info("[McpServer.handleInitialize] Response: protocolVersion={}, serverName={}, serverVersion={}",
-                this.clientProtocolVersion, serverName, serverVersion);
-        sendResponse(request.getId(), result);
+                version, serverInfo.getName(), serverInfo.getVersion());
+        sendResponse(request, result);
+        onClientActivity("initialize");
         logger.info("[McpServer.handleInitialize] Initialize response sent");
-    }
-
-    /**
-     * 处理初始化确认
-     */
-    private void handleInitialized(JsonRpcMessage.Request request) {
-        // 初始化确认是通知，不需要响应
-        // 但需要确认服务器已正确初始化
-        logger.info("MCP server initialized, ready for requests");
-    }
-
-    /**
-     * 处理 {@code server/discover} 探测（MCP 2026-07-28+ 客户端在连接时先发送该请求）。
-     *
-     * <p>返回服务器支持的协议版本与能力；只声明当前实现实际兼容的 2025 系协议版本，
-     * 客户端据此回落到传统 initialize 握手，避免探测失败后杀进程重连。</p>
-     */
-    private void handleDiscover(JsonRpcMessage.Request request) throws IOException {
-        logger.info("[McpServer.handleDiscover] ========== Handling server/discover probe ==========");
-        Map<String, Object> result = new LinkedHashMap<>();
-        result.put("supportedVersions", List.of("2025-11-25", "2025-06-18", "2025-03-26"));
-        Map<String, Object> capabilities = new LinkedHashMap<>();
-        capabilities.put("tools", Map.of("listChanged", false));
-        capabilities.put("prompts", Map.of());
-        capabilities.put("resources", Map.of());
-        result.put("capabilities", capabilities);
-        result.put("instructions", "dlqq-mcp-server: MCP tools with dlqq_ prefix");
-        sendResponse(request.getId(), result);
-        logger.info("[McpServer.handleDiscover] Response sent, supportedVersions={}", result.get("supportedVersions"));
     }
 
     /**
@@ -524,6 +494,9 @@ public class McpServer {
             tool.setInputSchema(handler.getInputSchema());
             tools.add(tool);
         }
+        if (McpProtocol.usesRequestMetadata(request)) {
+            tools.sort(Comparator.comparing(Tool::getName));
+        }
 
         logger.info("[McpServer.handleToolsList] Tool list built: {} tools ({} removed)",
                 tools.size(), disabledTools.size());
@@ -534,7 +507,7 @@ public class McpServer {
         long buildTime = System.currentTimeMillis() - startTime;
         logger.info("[McpServer.handleToolsList] Build took {}ms, sending response...", buildTime);
 
-        sendResponse(request.getId(), result);
+        sendResponse(request, result);
         logger.info("[McpServer.handleToolsList] ========== tools/list response sent, total {}ms ==========", System.currentTimeMillis() - startTime);
     }
 
@@ -550,7 +523,7 @@ public class McpServer {
             List<ToolContent> content = new ArrayList<>();
             content.add(ToolContent.error("服务端正在重启，当前请求未执行，请稍后重试"));
             rejected.setContent(content);
-            sendResponse(request.getId(), rejected);
+            sendResponse(request, rejected);
             return;
         }
         boolean background = isBackgroundToolCall(request);
@@ -592,8 +565,13 @@ public class McpServer {
             return;
         }
 
-        String toolName = (String) params.get("name");
-        Map<String, Object> arguments = (Map<String, Object>) params.get("arguments");
+        if (!(params.get("name") instanceof String toolName) || toolName.isBlank()
+                || (params.get("arguments") != null && !(params.get("arguments") instanceof Map<?, ?>))) {
+            sendErrorResponse(request.getId(), JsonRpcMessage.ERROR_INVALID_PARAMS, "Invalid tool name or arguments");
+            return;
+        }
+        Map<String, Object> arguments = params.get("arguments") == null
+                ? new HashMap<>() : (Map<String, Object>) params.get("arguments");
 
         ToolHandler handler = toolHandlers.get(toolName);
         if (handler == null) {
@@ -620,17 +598,17 @@ public class McpServer {
         // 权限策略校验：按风险等级与 AI 权限等级决定 允许 / 需要批准 / 拒绝
         ToolPolicy.Result policyResult = ToolPolicy.decide(toolName, arguments);
         if (policyResult.decision() == ToolPolicy.Decision.ERROR) {
-            sendResponse(request.getId(), toolError(ResultCode.INVALID_ARGUMENT, policyResult.message()));
+            sendResponse(request, toolError(ResultCode.INVALID_ARGUMENT, policyResult.message()));
             return;
         }
         if (policyResult.decision() == ToolPolicy.Decision.DENY) {
-            sendResponse(request.getId(), toolError(ResultCode.DENIED, "权限拒绝：" + policyResult.message()));
+            sendResponse(request, toolError(ResultCode.DENIED, "权限拒绝：" + policyResult.message()));
             return;
         }
         // 参数先校验：未知参数直接报错，不进入审批（避免“批准后才发现参数错误”）
         String argumentError = validateUnknownArguments(toolName, handler, arguments);
         if (argumentError != null) {
-            sendResponse(request.getId(), toolError(ResultCode.INVALID_ARGUMENT, argumentError));
+            sendResponse(request, toolError(ResultCode.INVALID_ARGUMENT, argumentError));
             return;
         }
 
@@ -642,14 +620,14 @@ public class McpServer {
             // 需要用户批准：弹出该工具专属审批窗口（内置窗口工具跳过，避免重复批准）
             if (policyResult.decision() == ToolPolicy.Decision.APPROVE
                     && !ToolApprovals.confirm(toolName, arguments)) {
-                sendResponse(request.getId(), toolError(ResultCode.CANCELLED,
+                sendResponse(request, toolError(ResultCode.CANCELLED,
                         ToolApprovals.cancelledMessage(toolName)));
                 return;
             }
             int remainingSeconds = background ? timeoutSeconds : ToolTimeoutContext.remainingSeconds();
             if (!background && remainingSeconds <= 0) {
                 DialogTools.closeApprovalWindow();
-                sendResponse(request.getId(), toolError(ResultCode.TIMEOUT,
+                sendResponse(request, toolError(ResultCode.TIMEOUT,
                         "工具执行超时（总时限 " + timeoutSeconds
                                 + " 秒，含审批与运行时间），审批窗口已关闭，操作未执行"));
                 return;
@@ -678,15 +656,15 @@ public class McpServer {
                 } catch (TimeoutException te) {
                     future.cancel(true);
                     DialogTools.closeApprovalWindow();
-                    sendResponse(request.getId(), toolError(ResultCode.TIMEOUT,
+                    sendResponse(request, toolError(ResultCode.TIMEOUT,
                             "工具执行超时（总时限 " + timeoutSeconds
                                     + " 秒，含审批与运行时间），已立即终止；审批窗口已关闭"));
                     return;
                 }
             }
-            sendResponse(request.getId(), result);
+            sendResponse(request, result);
         } catch (Exception e) {
-            sendResponse(request.getId(), toolError(ResultCode.FAILURE, "Error: " + e.getMessage()));
+            sendResponse(request, toolError(ResultCode.FAILURE, "Error: " + e.getMessage()));
         } finally {
             ToolTimeoutContext.clear();
         }
@@ -819,7 +797,7 @@ public class McpServer {
         }
 
         ListResourcesResult result = new ListResourcesResult(resources);
-        sendResponse(request.getId(), result);
+        sendResponse(request, result);
     }
 
     /**
@@ -833,7 +811,7 @@ public class McpServer {
         }
 
         ListPromptsResult result = new ListPromptsResult(prompts);
-        sendResponse(request.getId(), result);
+        sendResponse(request, result);
     }
 
     /**
@@ -847,7 +825,11 @@ public class McpServer {
             return;
         }
 
-        String promptName = (String) params.get("name");
+        if (!(params.get("name") instanceof String promptName) || promptName.isBlank()
+                || (params.get("arguments") != null && !(params.get("arguments") instanceof Map<?, ?>))) {
+            sendErrorResponse(request.getId(), JsonRpcMessage.ERROR_INVALID_PARAMS, "Invalid prompt name or arguments");
+            return;
+        }
         Map<String, Object> arguments = (Map<String, Object>) params.get("arguments");
 
         PromptHandler handler = promptHandlers.get(promptName);
@@ -859,7 +841,7 @@ public class McpServer {
 
         try {
             GetPromptResult result = handler.get(arguments);
-            sendResponse(request.getId(), result);
+            sendResponse(request, result);
         } catch (Exception e) {
             sendErrorResponse(request.getId(), JsonRpcMessage.ERROR_INTERNAL_ERROR, 
                     "Error getting prompt: " + e.getMessage());
@@ -869,7 +851,8 @@ public class McpServer {
     /**
      * 发送响应
      */
-    private void sendResponse(Object id, Object result) throws IOException {
+    private void sendResponse(JsonRpcMessage.Request request, Object result) throws IOException {
+        Object id = request.getId();
         logger.info("[McpServer.sendResponse] ========== Sending response ==========");
         logger.info("[McpServer.sendResponse] Response ID: {}", id);
         logger.info("[McpServer.sendResponse] Result type: {}", result != null ? result.getClass().getSimpleName() : "null");
@@ -882,7 +865,8 @@ public class McpServer {
         }
 
         try {
-            JsonRpcMessage.Response response = JsonRpcMessage.Response.success(id, result);
+            JsonRpcMessage.Response response = JsonRpcMessage.Response.success(id,
+                    McpProtocol.result(request, result, serverInfo));
             logger.info("[McpServer.sendResponse] Response created, isError: {}", response.isError());
 
             transport.sendResponse(response);

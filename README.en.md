@@ -3,7 +3,7 @@
 A **Model Context Protocol (MCP) server** written in Java. It provides local tool capabilities to AI agents (DeepSeek Harness, Qwen Code, Claude Code, Cursor, Cline, VS Code, Windsurf, …): files, serial ports, BLE, USB, Wi-Fi, Office, ZIP, screenshots, image conversion, and more.
 
 - **Transport**: stdio (default) and Streamable HTTP
-- **Tools**: 144 registered (plus 4 source-masked definitions — 148 in total); see [Tool risk levels and visibility](#tool-risk-levels-and-visibility)
+- **Tools** include 145 registered tools and 3 source-masked definitions, 148 in total. See [Tool risk levels and visibility](#tool-risk-levels-and-visibility).
 - **Runtime**: Java 25+ (**full JRE required**, see below)
 - **JAR name**: `dlqq_mcp_server.jar`
 
@@ -53,17 +53,11 @@ The Java runtime ships with the package: `.runtime\java` is Microsoft Build of O
 Requirements: Java 25+ and Maven.
 
 ```cmd
-REM Build only (output in target\)
-script\build.bat
-
-REM Build and copy to the release folder (recommended)
-script\build_and_copy.bat
-
-REM AI/MCP build: pass -ai for non-blocking (no pause) + hot build (keep old jars)
-.runtime\build.bat -ai
+REM Build and deploy without removing old dependencies or pausing
+script\build_jar\build.bat -ai
 ```
 
-- `.runtime\build.bat` without `-ai`: deletes old `.runtime\libs\*.jar` first, then copies and pauses at the end — **stop the server first** (a running server locks the loaded jars);
+- **Stop the server first** when running `script\build_jar\build.bat` manually without `-ai`. The script clears old dependencies and pauses at the end.
 - with `-ai`: AI/automation mode, skips `pause` and keeps old jars, overwriting only changed dependencies, so it can run while the server is running; `dlqq_build_project` passes `-ai` automatically; old jars accumulate, so run a default clean build with the server stopped periodically.
 
 Artifacts:
@@ -71,7 +65,14 @@ Artifacts:
 - `target\dlqq_mcp_server.jar`: thin JAR, project code only
 - `target\libs\`: runtime dependencies
 
-`script\build_and_copy.bat` syncs both to `.runtime\`, which is the release directory. The version comes from `pom.xml` `<revision>`; there is no debug/release split.
+`script\build_jar\build.bat` syncs both to the deployment directory `.runtime\`. The version comes from `<revision>` in `pom.xml`.
+
+After building, run these checks from the Java project root. The first tests concurrent log creation, modern and legacy stdio requests, and shutdown on EOF. The second tests HTTP, sessions, SSE and header validation on an ephemeral `127.0.0.1` port. Both use temporary copies of the JAR.
+
+```cmd
+.runtime\java\bin\java.exe -cp "target\test-classes;target\classes;target\libs\*" com.donglouqiaoque.dlqqmcpserver.utils.StartupRegressionCheck
+.runtime\java\bin\java.exe -cp "target\test-classes;target\classes;target\libs\*" com.donglouqiaoque.dlqqmcpserver.utils.StartupRegressionCheck --http
+```
 
 Or call Maven directly:
 
@@ -239,7 +240,20 @@ Port handling is implemented inside Java: an occupied port asks for a new one at
 
 ## Connect an AI agent
 
-The server is a standard MCP server (JSON-RPC 2.0) and is not tied to a client. Examples below use `<deploy dir>` as a placeholder — replace it with your real deployment directory.
+Replace `<deploy dir>` with your deployment directory. Local builds use `.runtime\` under the Java project.
+
+### Protocol versions and Codex
+
+The same JAR accepts both MCP request formats without a per-client protocol switch.
+
+| Client request | Server behavior |
+|---|---|
+| MCP `2026-07-28` | Each request supplies `io.modelcontextprotocol/protocolVersion` and `io.modelcontextprotocol/clientCapabilities` in `params._meta`. Clients may call `server/discover` first or send `tools/list` or `tools/call` directly. Results include `resultType: "complete"` and `_meta["io.modelcontextprotocol/serverInfo"]`. |
+| MCP `2025-11-25`, `2025-06-18`, `2025-03-26` and `2024-11-05` | Negotiate a revision with `initialize` and then send `notifications/initialized`. Legacy results, tool list change notifications and DSH `dsh/*` metadata are preserved. |
+
+An unknown modern revision returns `-32022` with the supported revisions. Missing or malformed required metadata returns `-32602`. Modern tool lists are workspace-specific, with `ttlMs` set to `0` and `cacheScope` set to `private`. The server does not advertise modern subscriptions. Request `tools/list` again after changing tool visibility. See [MCP version negotiation](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning).
+
+In Codex stdio settings, use `<deploy dir>\java\bin\java.exe` as the command. Add `-jar` and `<deploy dir>\dlqq_mcp_server.jar` as separate arguments. Optionally set the working directory to the project root. After replacing the JAR, reconnect the server and check that `dlqq_get_mcp_version` and `dlqq_workspace_get` appear in the tool list.
 
 ### DeepSeek Harness (DSH)
 
@@ -395,16 +409,21 @@ The workspace is the **base directory for all relative paths** used by tools. De
 | `dlqq_workspace_set` | Set the workspace (existing absolute directory); effective immediately, not persisted | `path` (string, required) |
 | `dlqq_workspace_get` | Show workspace, source, CLI value, write permission, permission file and process CWD | none |
 | `dlqq_workspace_reset` | Fall back to `--workspace` or the process CWD; permission config untouched | none |
-| `dlqq_workspace_permission_set` | Set the workspace write permission and persist it in the workspace | `mode`: `readonly` / `workspace` / `approval` / `full` |
+| `dlqq_workspace_permission_get` | Read both permissions for the current workspace, including in `chat` mode | none |
+| `dlqq_workspace_permission_set` | Set permissions for the current workspace, including in `chat` mode | Supply `resource_mode`, `operation_mode` or both |
 
-**Write permission** is stored in `<jar dir>/.dlqq/settings/<workspace hash>/settings.properties` (`permission.resource.level`) and reloaded whenever the workspace changes:
+`dlqq_workspace_permission_get` returns only `resource_mode` and `operation_mode`. It omits paths and session details.
+Sessions using the same workspace share these levels in `<jar dir>/.dlqq/settings/<workspace hash>/settings.properties`.
 
-| Mode | Meaning | Behavior |
-|------|---------|----------|
-| `readonly` | Read-only (default) | Every file modification is rejected (create/write/append/delete/move/rename/batch replace/BOM/image output/ZIP output, …); reading is unrestricted |
-| `workspace` | Workspace-only | Only files inside the workspace may be modified; outside paths are rejected |
-| `approval` | Outside-workspace approval | Inside the workspace: direct writes; outside: a confirmation dialog asks the user first (previous behavior) |
-| `full` | Full permission | Any location may be modified; no outside-workspace confirmation dialog; command execution and delete confirmations are skipped too |
+| Parameter | Levels in ascending order | Configuration key |
+|-----------|---------------------------|-------------------|
+| `resource_mode` | `chat` < `readonly` < `workspace` < `approval` < `highrisk` < `full` | `permission.resource.level` |
+| `operation_mode` | `chat` < `readonly` < `approval` < `highrisk` < `full` | `permission.operation.level` |
+
+Both levels default to `readonly`. Omitted levels stay unchanged.
+For example, `{"resource_mode":"chat"}` lowers resource access without a prompt. Restoring it with
+`{"resource_mode":"readonly"}` requires user approval. Any increase requires approval of the entire request.
+Rejection or timeout leaves both levels unchanged.
 
 The workspace affects relative paths in file/directory/search/binary/ZIP/Office/image/screen/dialog/command tools, the script execution directory, BLE script directory, and the base of `.aiignore/.aiwriterules/.aireadrules`. Runtime data lives in `<jar dir>/.dlqq/` and is shared across sessions of the same workspace.
 
@@ -433,13 +452,14 @@ The workspace affects relative paths in file/directory/search/binary/ZIP/Office/
 
 Resource permission defaults to `readonly` (read-only mode: reading and listing are allowed, any
 modification, execution and deletion are denied).
-Levels: `chat` < `readonly` < `workspace` < `approval` < `highrisk` < `full`.
-`chat` is the stricter level: only the web tools `dlqq_deepseek_web_search` / `dlqq_deepseek_web_fetch`
-and the time query `dlqq_get_current_time` are allowed, and every other tool is rejected, including
-reading files, searching and listing directories.
+Resource levels in ascending order are `chat` < `readonly` < `workspace` < `approval` < `highrisk` < `full`.
 
-Operation permission defaults to `readonly` (read-only mode: no peripheral operations).
-Levels: `chat` < `readonly` < `approval` < `highrisk` < `full`.
+In `chat` mode you can use `dlqq_deepseek_web_search`, `dlqq_deepseek_web_fetch` and `dlqq_get_current_time`.
+You can also read permissions with `dlqq_workspace_permission_get` and request changes with `dlqq_workspace_permission_set`.
+Reading files, searching, listing directories and requesting workspace details (`dlqq_workspace_get`) remain blocked.
+
+Operation permission defaults to `readonly`. The levels in ascending order are
+`chat` < `readonly` < `approval` < `highrisk` < `full`.
 
 - A new workspace (including process CWD and `default_workspace`) starts as `readonly`; reading works out of the box, escalate with the permission tool when modification is needed;
 - All sessions pointing at the same workspace share one settings file; switching workspace switches settings and permissions;
@@ -457,8 +477,9 @@ Levels: `chat` < `readonly` < `approval` < `highrisk` < `full`.
 
 ### Escalation
 
-- Downgrade or same level: executed directly, no dialog;
-- Escalation: countdown approval dialog, auto-cancelled on timeout.
+- Lowering or keeping a level requires no approval. Omitted levels stay unchanged.
+- If either level increases, the user must approve the entire request, even when the other level decreases. Rejection or timeout leaves both levels unchanged.
+- If the workspace or either permission changes while approval is pending, the request fails. Read the current permissions before trying again.
 
 ### Tool timeouts
 
@@ -512,12 +533,10 @@ All runtime data lives in **one directory next to the jar**; no `.dlqq` is creat
   lengthened on collision);
 - **Startup failure**: if `.dlqq` or `default_workspace` cannot be created or written, startup fails
   (dialog + stderr + exit code); there is no user-directory fallback;
-- **Logs**: one new file per process start; the startup timestamp is **millisecond-precise** (`yyyy-MM-dd_HH-mm-ss-SSS`), logger and stderr merged, with `-2`, `-3` suffixes only if a name still collides;
+- **Logs**. Each process atomically creates a file with a millisecond timestamp (`yyyy-MM-dd_HH-mm-ss-SSS`) for logger output and stderr. Concurrent name collisions retry with `-2`, `-3` and subsequent suffixes. Other failures retain the underlying exception details.
 - **Cleanup tools**: `dlqq_clear_mcp_cache` accepts `workspace`/`all`; `dlqq_clear_mcp_data` only clears
   cache/data/log and **never deletes settings** (permission config is protected);
-- **Protocol discovery**: the MCP 2026-07-28+ `server/discover` probe is supported (advertising compatible
-  2025-era protocol versions), so modern clients fall back to the legacy `initialize` handshake instead of
-  killing and respawning the process after a failed probe;
+- **Protocol compatibility**. Revision `2026-07-28` supports `server/discover` and per-request metadata. Legacy clients still use `initialize`. The stdio process finishes queued requests and exits when its input closes. Web tools initialize their HTTP client on first use.
 - **JAR replacement watcher (poor-man's hot reload)**: every **2 seconds** while running, the server checks
   `dlqq_mcp_server.jar` on disk: (1) compares the in-memory compile-time constant `BuildInfo.BUILD_TIME` with the JAR
   manifest `Build-Time` (build-version match); (2) falls back to file mtime/size. Any difference means the JAR was
@@ -644,7 +663,7 @@ fork in this project, which writes on every `tools/call`:
 
 ### Standard flow (restart is mandatory)
 
-1. Build the new JAR (`script\build_and_copy.bat`).
+1. Build the new JAR (`script\build_jar\build.bat -ai`) and record `BuildInfo.BUILD_TIME`.
 2. **Stop the HTTP server** and verify the port is free.
 3. Copy the new JAR over the deployed one.
 4. Restart the server.
@@ -696,11 +715,10 @@ All settings live in `<workspace>/.dlqq/settings/settings.properties` (the works
 
 ## HTTP protocol & SSE
 
-- `POST /mcp` – JSON-RPC requests (`initialize`, `tools/list`, `tools/call`, …).
-- `GET /mcp` – health JSON; with `Accept: text/event-stream` it opens the SSE channel used for `notifications/tools/list_changed`.
-- `DELETE /mcp` – returns 200 (session teardown, stateless server).
-- CORS headers are returned for browser-based clients.
-- The server is stateless and unauthenticated: bind it to loopback or protect it at the network layer.
+- `POST /mcp` accepts JSON-RPC requests. Accepted notifications return HTTP 202.
+- MCP `2026-07-28` requires `MCP-Protocol-Version` and `Mcp-Method`. For `tools/call`, `prompts/get` and `resources/read`, include `Mcp-Name` as well. Header mismatches return HTTP 400 with `-32020`. Modern requests receive no `Mcp-Session-Id`.
+- Successful legacy initialization issues a `Mcp-Session-Id`. Legacy `GET /mcp` returns health JSON or opens SSE with `Accept: text/event-stream`. `DELETE /mcp` terminates a legacy protocol session. GET and DELETE with the modern version header return 405.
+- Native clients can omit `Origin`. Browser origins are limited to HTTP or HTTPS on `localhost`, `127.0.0.1` and `[::1]`. Other origins return 403. Limit network access because HTTP has no built-in authentication.
 
 ## Troubleshooting
 
@@ -988,7 +1006,7 @@ Notes:
 | `dlqq_zip` | `source_paths`*, `[output_path]`, `[password]`, `[compression_level]`, `[format]` | `zip` (multi-source, password, level 1–9) or `zstd` (single file → `.zst`, dir/multi → `.tar.zst`); default output `.dlqq/cache` |
 | `dlqq_unzip` | `zip_path`*, `[output_dir]`, `[password]`, `[detect_mode]` | Extracts zip/7z/tar/gz/bz2/xz/zstd/…; `detect_mode`: 0=strict suffix, 1=suffix then magic, 2=magic only |
 
-### MCP data, properties & workspace tools (16)
+### MCP data, properties and workspace tools
 
 | Tool | Parameters | Notes |
 |------|------------|-------|
@@ -997,10 +1015,11 @@ Notes:
 | `dlqq_mcp_refresh_tools` | none | Push `tools/list_changed` only |
 | `dlqq_mcp_reset_tools` | none | Restore all removed tools |
 | `dlqq_mcp_run_tools` | `name`*, `[arguments]` | Direct call, bypasses the removed/not-loaded restriction |
-| `dlqq_workspace_set` | `path`* | Set and persist the workspace |
+| `dlqq_workspace_set` | `path`* | Switch the workspace for the current session |
 | `dlqq_workspace_get` | none | Show workspace and source |
-| `dlqq_workspace_reset` | none | Clear persisted workspace |
-| `dlqq_workspace_permission_set` | `mode`* | Set workspace write permission (readonly/workspace/approval/full), persisted in the workspace |
+| `dlqq_workspace_reset` | none | Return to the startup workspace |
+| `dlqq_workspace_permission_get` | none | Read both permission levels, including in `chat` mode |
+| `dlqq_workspace_permission_set` | `[resource_mode]`, `[operation_mode]` | Supply at least one. Any increase requires user approval. |
 | `dlqq_clear_mcp_data` | none | Delete `.dlqq` |
 | `dlqq_clear_mcp_cache` | none | Delete `.dlqq/cache` |
 | `dlqq_clear_mcp_log` | none | Delete `.dlqq/log` files |
@@ -1164,7 +1183,7 @@ BOCU-1 are obsolete or outside the Unicode standard.
 
 | AI permission level | Safe tools | Risky tools | High-risk tools |
 |---|---|---|---|
-| Chat only | Web and time tools only, everything else denied | Denied | Denied |
+| Chat only | Web, time and workspace permission queries | Denied | Permission changes, workspace switches and resets follow their own approval rules |
 | Read-only (default) | Allowed | Denied | Denied |
 | Modify inside workspace | Allowed | Allowed inside workspace, denied outside | Denied |
 | Approve outside workspace | Allowed | Allowed inside, approval outside | Approval required inside and outside |
@@ -1392,13 +1411,14 @@ BOCU-1 are obsolete or outside the Unicode standard.
 | dlqq_get_tool_list | Safe | Safe | Full access |
 | dlqq_get_tools_env | Safe | Safe | Full access |
 
-#### 4.16 Workspace (5)
+#### 4.16 Workspace (6)
 
 | Tool | Resource risk | Peripheral risk | Default visibility |
 |---|---|---|---|
 | dlqq_workspace_set | High-risk | Safe | Full access |
 | dlqq_workspace_get | Safe | Safe | Full access |
 | dlqq_workspace_reset | High-risk | Safe | Full access |
+| dlqq_workspace_permission_get | Safe | Safe | Full access |
 | dlqq_workspace_permission_set | High-risk | Safe | Full access |
 | dlqq_get_cwd_path | Safe | Safe | Full access |
 
